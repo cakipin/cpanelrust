@@ -1,0 +1,28 @@
+[Unit]
+Description=CPanelRust Privileged Host Agent (UDS gRPC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=rustpanel
+EnvironmentFile=/etc/cpanelrust/agentd.env
+ExecStart=/usr/local/bin/agentd
+RuntimeDirectory=cpanelrust
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

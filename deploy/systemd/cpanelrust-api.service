@@ -1,0 +1,31 @@
+[Unit]
+Description=CPanelRust Control Plane API
+After=network-online.target postgresql.service cpanelrust-agentd.service
+Requires=cpanelrust-agentd.service
+
+[Service]
+Type=simple
+User=rustpanel
+Group=rustpanel
+EnvironmentFile=/etc/cpanelrust/panel.env
+ExecStart=/usr/local/bin/panel-api
+Restart=on-failure
+RestartSec=3
+
+# Hardening ketat (non-root)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/cpanelrust
+ReadOnlyPaths=/etc/cpanelrust
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

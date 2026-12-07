@@ -1,0 +1,23 @@
+[package]
+name = "agentd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+proto = { path = "../../crates/proto" }
+domain = { path = "../../crates/domain" }
+sys-os = { path = "../../crates/sys-os" }
+proxy-mgr = { path = "../../crates/proxy-mgr" }
+docker-engine = { path = "../../crates/docker-engine" }
+backup-engine = { path = "../../crates/backup-engine" }
+templates = { path = "../../crates/templates" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = "0.12"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

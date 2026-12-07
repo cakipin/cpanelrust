@@ -1,0 +1,12 @@
+target/
+node_modules/
+dist/
+.env
+.env.*
+.dev/
+*.sqlite
+*.db
+*.pem
+*.key
+.DS_Store
+dist-pkg/

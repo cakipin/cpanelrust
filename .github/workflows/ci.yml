@@ -1,0 +1,59 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Boundary guard (panel-api tidak boleh impor crate OS/Docker)
+        run: |
+          if cargo tree -p panel-api | grep -E "sys-os|docker-engine|proxy-mgr|backup-engine"; then
+            echo "Pelanggaran batas arsitektur"; exit 1; fi
+      - run: cargo install cargo-deny --locked && cargo deny check advisories bans
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm test && npm run build
+        working-directory: frontend
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+  linux-db-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: devpass, POSTGRES_DB: rustpanel }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      mariadb:
+        image: mariadb:11
+        env: { MARIADB_ROOT_PASSWORD: rootpass }
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verifikasi SQL provisioning terhadap MariaDB & PostgreSQL nyata
+        run: |
+          cargo test -p agentd dump_sql -- --ignored --nocapture 2>/dev/null | sed -n '/--MARIADB--/,/--END--/p' | sed '1d;$d' > /tmp/maria.sql
+          cargo test -p agentd dump_sql -- --ignored --nocapture 2>/dev/null | sed -n '/--PG--/,/--END--/p' | sed '1d;$d' > /tmp/pg.sql
+          mysql -h127.0.0.1 -uroot -prootpass < /tmp/maria.sql
+          mysql -h127.0.0.1 -uci_user -p'Passw0rd-CI-1234' -e 'USE ci_db_test; SELECT 1;'
+          PGPASSWORD=devpass psql -h127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -f /tmp/pg.sql

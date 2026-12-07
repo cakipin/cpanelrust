@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = [
+  "apps/panel-api", "apps/agentd", "apps/panel-cli",
+  "crates/proto", "crates/domain", "crates/db", "crates/sys-os",
+  "crates/proxy-mgr", "crates/docker-engine", "crates/backup-engine", "crates/templates",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }

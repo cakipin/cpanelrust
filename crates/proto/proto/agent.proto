@@ -1,0 +1,738 @@
+syntax = "proto3";
+package cpanelrust.agent.v1;
+
+enum AgentResultCode {
+  AGENT_RESULT_CODE_UNSPECIFIED = 0;
+  AGENT_RESULT_CODE_SUCCEEDED = 1;
+  AGENT_RESULT_CODE_REJECTED_POLICY = 2;
+  AGENT_RESULT_CODE_INVALID_ARGUMENT = 3;
+  AGENT_RESULT_CODE_UNAVAILABLE = 4;
+  AGENT_RESULT_CODE_DEADLINE_EXCEEDED = 5;
+  AGENT_RESULT_CODE_PARTIAL = 6;
+  AGENT_RESULT_CODE_NEEDS_RECONCILIATION = 7;
+  AGENT_RESULT_CODE_FAILED = 8;
+}
+
+message RequestEnvelope {
+  uint32 protocol_version = 1;
+  string request_id = 2;
+  string job_id = 3;
+  string correlation_id = 4;
+  string host_id = 5;
+  string tenant_id = 6;
+  string idempotency_key = 7;
+  int64 deadline_unix_ms = 8;
+}
+
+message GetAgentInfoRequest {
+  RequestEnvelope envelope = 1;
+}
+
+message GetAgentInfoResponse {
+  AgentResultCode code = 1;
+  string version = 2;
+  uint32 protocol_min = 3;
+  uint32 protocol_max = 4;
+  repeated string capabilities = 5;
+}
+
+message GetHostMetricsRequest {
+  RequestEnvelope envelope = 1;
+}
+
+message DiskMetric {
+  string mount = 1;
+  uint64 total = 2;
+  uint64 available = 3;
+}
+
+message GetHostMetricsResponse {
+  AgentResultCode code = 1;
+  string hostname = 2;
+  string os = 3;
+  uint64 uptime_secs = 4;
+  float cpu_percent = 5;
+  uint32 cpu_count = 6;
+  uint64 mem_used = 7;
+  uint64 mem_total = 8;
+  double load_one = 9;
+  double load_five = 10;
+  double load_fifteen = 11;
+  repeated DiskMetric disks = 12;
+}
+
+message PingRequest {
+  RequestEnvelope envelope = 1;
+}
+
+message PingResponse {
+  AgentResultCode code = 1;
+  int64 server_unix_ms = 2;
+}
+
+message ProvisionSiteRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string doc_root = 4;
+  string runtime_type = 5;
+  string php_version = 6;
+  int32 proxy_port = 7;
+  bool ssl_enabled = 8;
+  map<string, string> php_ini_values = 9;
+}
+
+message ProvisionSiteResponse {
+  AgentResultCode code = 1;
+  repeated string written_files = 2;
+  string message = 3;
+}
+
+message DeleteSiteRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+  string php_version = 3;
+}
+
+message DeleteSiteResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message IssueCertificateRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+  string ssl_mode = 3;
+  string dns_api_token = 4;
+}
+
+message IssueCertificateResponse {
+  AgentResultCode code = 1;
+  string cert_path = 2;
+  string key_path = 3;
+  int64 expires_in_days = 4;
+  string message = 5;
+}
+
+message ImportCustomCertificateRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+  string cert_pem = 3;
+  string key_pem = 4;
+  string chain_pem = 5;
+}
+
+message SyncSiteSecurityRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+  bool basic_auth_enabled = 3;
+  string basic_auth_user = 4;
+  string basic_auth_hash = 5;
+  repeated string blocked_ips = 6;
+  repeated string blocked_bots = 7;
+}
+
+message SyncSiteSecurityResponse {
+  AgentResultCode code = 1;
+}
+
+message GetSiteVhostRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+}
+
+message GetSiteVhostResponse {
+  AgentResultCode code = 1;
+  string vhost_content = 2;
+}
+
+message UpdateSiteVhostRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+  string vhost_content = 3;
+}
+
+message UpdateSiteVhostResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message GetSiteLogsRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string log_type = 4;
+  uint32 lines = 5;
+}
+
+message GetSiteLogsResponse {
+  AgentResultCode code = 1;
+  string log_path = 2;
+  string content = 3;
+}
+
+message FileListRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string rel_path = 4;
+}
+
+message FileEntryMsg {
+  string name = 1;
+  bool is_dir = 2;
+  uint64 size = 3;
+  string owner = 4;
+  string permissions = 5;
+  int64 modified_at = 6;
+}
+
+message FileListResponse {
+  AgentResultCode code = 1;
+  repeated FileEntryMsg entries = 2;
+}
+
+message FileReadRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string rel_path = 4;
+}
+
+message FileReadResponse {
+  AgentResultCode code = 1;
+  string content = 2;
+}
+
+message FileWriteRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string rel_path = 4;
+  string content = 5;
+}
+
+message FileWriteResponse {
+  AgentResultCode code = 1;
+}
+
+message FileDeleteRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string rel_path = 4;
+}
+
+message FileDeleteResponse {
+  AgentResultCode code = 1;
+}
+
+message FileMkdirRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string rel_path = 4;
+}
+
+message FileMkdirResponse {
+  AgentResultCode code = 1;
+}
+
+message FileRenameRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string from_rel = 4;
+  string to_rel = 5;
+}
+
+message FileRenameResponse {
+  AgentResultCode code = 1;
+}
+
+message FileCopyRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string from_rel = 4;
+  string to_rel = 5;
+}
+
+message FileCopyResponse {
+  AgentResultCode code = 1;
+}
+
+message FileChmodRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string rel_path = 4;
+  uint32 mode = 5;
+}
+
+message FileChmodResponse {
+  AgentResultCode code = 1;
+}
+
+message FileCompressRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string source_rel = 4;
+  string archive_rel = 5;
+}
+
+message FileCompressResponse {
+  AgentResultCode code = 1;
+}
+
+message FileExtractRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string archive_rel = 4;
+  string dest_rel = 5;
+}
+
+message FileExtractResponse {
+  AgentResultCode code = 1;
+}
+
+message CronItemMsg {
+  string schedule = 1;
+  string command = 2;
+}
+
+message SyncCronRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  repeated CronItemMsg jobs = 3;
+}
+
+message SyncCronResponse {
+  AgentResultCode code = 1;
+}
+
+message FirewallRuleMsg {
+  string action = 1;
+  string protocol = 2;
+  int32 port = 3;
+  string source_cidr = 4;
+}
+
+message SyncFirewallRulesRequest {
+  RequestEnvelope envelope = 1;
+  repeated FirewallRuleMsg rules = 2;
+}
+
+message SyncFirewallRulesResponse {
+  AgentResultCode code = 1;
+}
+
+message SyncSshKeysRequest {
+  RequestEnvelope envelope = 1;
+  repeated string public_keys = 2;
+}
+
+message SyncSshKeysResponse {
+  AgentResultCode code = 1;
+}
+
+message ValidateComposeRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string compose_yaml = 3;
+}
+
+message ValidateComposeResponse {
+  AgentResultCode code = 1;
+  repeated string services = 2;
+}
+
+message DeployComposeRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string project_name = 3;
+  string compose_yaml = 4;
+}
+
+message DeployComposeResponse {
+  AgentResultCode code = 1;
+  repeated string container_ids = 2;
+}
+
+message ListContainersRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+}
+
+message ContainerMsg {
+  string id = 1;
+  string name = 2;
+  string image = 3;
+  string state = 4;
+  string status = 5;
+  string tenant = 6;
+  string project = 7;
+}
+
+message ListContainersResponse {
+  AgentResultCode code = 1;
+  repeated ContainerMsg containers = 2;
+}
+
+message ContainerActionRequest {
+  RequestEnvelope envelope = 1;
+  string container_id = 2;
+  string action = 3;
+  string tenant_name = 4;
+}
+
+message ContainerActionResponse {
+  AgentResultCode code = 1;
+}
+
+message ServiceStatusMsg {
+  string name = 1;
+  string status = 2;
+  string detail = 3;
+}
+
+message ListServicesRequest {
+  RequestEnvelope envelope = 1;
+}
+
+message ListServicesResponse {
+  AgentResultCode code = 1;
+  repeated ServiceStatusMsg services = 2;
+}
+
+message RestartServiceRequest {
+  RequestEnvelope envelope = 1;
+  string service_name = 2;
+  string action = 3; // start | stop | restart (default: restart)
+}
+
+message RestartServiceResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message InstallSiteAppRequest {
+  RequestEnvelope envelope = 1;
+  string tenant_name = 2;
+  string domain = 3;
+  string preset = 4;
+  bool overwrite = 5;
+  bool run_post_install = 6;
+  string db_name = 7;
+  string db_user = 8;
+  string db_password = 9;
+  string db_host = 10;
+}
+
+message InstallSiteAppResponse {
+  AgentResultCode code = 1;
+  string preset = 2;
+  repeated string files_created = 3;
+  string message = 4;
+}
+
+message ProvisionDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+  string db_user = 4;
+  string db_password = 5;
+}
+
+message ProvisionDatabaseResponse {
+  AgentResultCode code = 1;
+}
+
+message DropDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+  string db_user = 4;
+}
+
+message DropDatabaseResponse {
+  AgentResultCode code = 1;
+}
+
+message PhpVersionStatusMsg {
+  string version = 1;
+  bool installed = 2;
+  string service_status = 3;
+  string socket_path = 4;
+}
+
+message ListPhpVersionsRequest {
+  RequestEnvelope envelope = 1;
+}
+
+message ListPhpVersionsResponse {
+  AgentResultCode code = 1;
+  repeated PhpVersionStatusMsg versions = 2;
+}
+
+message InstallPhpVersionRequest {
+  RequestEnvelope envelope = 1;
+  string version = 2;
+}
+
+message InstallPhpVersionResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message ConfigurePanelDomainRequest {
+  RequestEnvelope envelope = 1;
+  string domain = 2;
+  string email = 3;
+}
+
+message ConfigurePanelDomainResponse {
+  AgentResultCode code = 1;
+  bool ssl_issued = 2;
+  string message = 3;
+}
+
+message ProvisionSftpUserRequest {
+  RequestEnvelope envelope = 1;
+  string username = 2;
+  string password = 3;
+  string home_dir = 4;
+}
+
+message ProvisionSftpUserResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message DeleteSftpUserRequest {
+  RequestEnvelope envelope = 1;
+  string username = 2;
+}
+
+message DeleteSftpUserResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message DbTableStatMsg {
+  string name = 1;
+  int64 rows = 2;
+  int64 size_bytes = 3;
+  string engine = 4;
+}
+
+message InspectDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+}
+
+message InspectDatabaseResponse {
+  AgentResultCode code = 1;
+  int64 total_size_bytes = 2;
+  repeated DbTableStatMsg tables = 3;
+}
+
+message OptimizeDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+}
+
+message OptimizeDatabaseResponse {
+  AgentResultCode code = 1;
+  uint32 tables_optimized = 2;
+  string message = 3;
+}
+
+message ExportDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+}
+
+message ExportDatabaseResponse {
+  AgentResultCode code = 1;
+  string sql_dump = 2;
+}
+
+message ImportDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+  string sql_script = 4;
+}
+
+message ImportDatabaseResponse {
+  AgentResultCode code = 1;
+  uint64 bytes_imported = 2;
+  string message = 3;
+}
+
+message ChangeDatabasePasswordRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_user = 3;
+  string new_password = 4;
+}
+
+message ChangeDatabasePasswordResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message DbQueryRowMsg {
+  repeated string values = 1;
+}
+
+message QueryDatabaseRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+  string sql = 4;
+  uint32 max_rows = 5;
+}
+
+message QueryDatabaseResponse {
+  AgentResultCode code = 1;
+  repeated string columns = 2;
+  repeated DbQueryRowMsg rows = 3;
+  bool truncated = 4;
+  uint64 elapsed_ms = 5;
+  string message = 6;
+}
+
+message SyncWafAndIpsRequest {
+  RequestEnvelope envelope = 1;
+  bool enabled = 2;
+  bool block_sqli = 3;
+  bool block_xss = 4;
+  bool block_lfi = 5;
+  bool block_scanners = 6;
+  bool rate_limit_login = 7;
+  uint32 rate_limit_rpm = 8;
+  repeated string banned_ips = 9;
+}
+
+message SyncWafAndIpsResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+message VpnPeerMsg {
+  string name = 1;
+  string public_key = 2;
+  string allowed_ip = 3;
+}
+
+message ManageVpnRequest {
+  RequestEnvelope envelope = 1;
+  string action = 2; // status | enable | disable | gen_keypair
+  repeated VpnPeerMsg peers = 3;
+}
+
+message ManageVpnResponse {
+  AgentResultCode code = 1;
+  bool installed = 2;
+  bool active = 3;
+  string interface_name = 4;
+  uint32 listen_port = 5;
+  string subnet = 6;
+  string server_public_key = 7;
+  uint32 active_peers = 8;
+  string generated_private_key = 9;
+  string generated_public_key = 10;
+  string detail = 11;
+}
+
+message ExecuteBackupRequest {
+  RequestEnvelope envelope = 1;
+  string target_type = 2; // local | s3
+  string endpoint = 3;
+  string access_key_id = 4;
+  string secret_access_key = 5;
+  uint32 retention_days = 6;
+  repeated string mariadb_dbs = 7;
+  repeated string postgres_dbs = 8;
+}
+
+message ExecuteBackupResponse {
+  AgentResultCode code = 1;
+  uint64 size_bytes = 2;
+  string sha256 = 3;
+  string archive_name = 4;
+  string message = 5;
+}
+
+message RestoreBackupRequest {
+  RequestEnvelope envelope = 1;
+  string target_type = 2; // local | s3
+  string endpoint = 3;
+  string access_key_id = 4;
+  string secret_access_key = 5;
+  string archive_name = 6;
+  string expected_sha256 = 7;
+}
+
+message RestoreBackupResponse {
+  AgentResultCode code = 1;
+  string message = 2;
+}
+
+service AgentService {
+  rpc GetAgentInfo(GetAgentInfoRequest) returns (GetAgentInfoResponse);
+  rpc GetHostMetrics(GetHostMetricsRequest) returns (GetHostMetricsResponse);
+  rpc Ping(PingRequest) returns (PingResponse);
+  rpc ProvisionSite(ProvisionSiteRequest) returns (ProvisionSiteResponse);
+  rpc DeleteSite(DeleteSiteRequest) returns (DeleteSiteResponse);
+  rpc IssueCertificate(IssueCertificateRequest) returns (IssueCertificateResponse);
+  rpc ImportCustomCertificate(ImportCustomCertificateRequest) returns (IssueCertificateResponse);
+  rpc SyncSiteSecurity(SyncSiteSecurityRequest) returns (SyncSiteSecurityResponse);
+  rpc GetSiteVhost(GetSiteVhostRequest) returns (GetSiteVhostResponse);
+  rpc UpdateSiteVhost(UpdateSiteVhostRequest) returns (UpdateSiteVhostResponse);
+  rpc GetSiteLogs(GetSiteLogsRequest) returns (GetSiteLogsResponse);
+  rpc FileList(FileListRequest) returns (FileListResponse);
+  rpc FileRead(FileReadRequest) returns (FileReadResponse);
+  rpc FileWrite(FileWriteRequest) returns (FileWriteResponse);
+  rpc FileDelete(FileDeleteRequest) returns (FileDeleteResponse);
+  rpc FileMkdir(FileMkdirRequest) returns (FileMkdirResponse);
+  rpc FileRename(FileRenameRequest) returns (FileRenameResponse);
+  rpc FileCopy(FileCopyRequest) returns (FileCopyResponse);
+  rpc FileChmod(FileChmodRequest) returns (FileChmodResponse);
+  rpc FileCompress(FileCompressRequest) returns (FileCompressResponse);
+  rpc FileExtract(FileExtractRequest) returns (FileExtractResponse);
+  rpc SyncCron(SyncCronRequest) returns (SyncCronResponse);
+  rpc SyncFirewallRules(SyncFirewallRulesRequest) returns (SyncFirewallRulesResponse);
+  rpc SyncSshKeys(SyncSshKeysRequest) returns (SyncSshKeysResponse);
+  rpc ValidateCompose(ValidateComposeRequest) returns (ValidateComposeResponse);
+  rpc DeployCompose(DeployComposeRequest) returns (DeployComposeResponse);
+  rpc ListContainers(ListContainersRequest) returns (ListContainersResponse);
+  rpc ContainerAction(ContainerActionRequest) returns (ContainerActionResponse);
+  rpc ListServices(ListServicesRequest) returns (ListServicesResponse);
+  rpc RestartService(RestartServiceRequest) returns (RestartServiceResponse);
+  rpc InstallSiteApp(InstallSiteAppRequest) returns (InstallSiteAppResponse);
+  rpc ProvisionDatabase(ProvisionDatabaseRequest) returns (ProvisionDatabaseResponse);
+  rpc DropDatabase(DropDatabaseRequest) returns (DropDatabaseResponse);
+  rpc ListPhpVersions(ListPhpVersionsRequest) returns (ListPhpVersionsResponse);
+  rpc InstallPhpVersion(InstallPhpVersionRequest) returns (InstallPhpVersionResponse);
+  rpc ConfigurePanelDomain(ConfigurePanelDomainRequest) returns (ConfigurePanelDomainResponse);
+  rpc ProvisionSftpUser(ProvisionSftpUserRequest) returns (ProvisionSftpUserResponse);
+  rpc DeleteSftpUser(DeleteSftpUserRequest) returns (DeleteSftpUserResponse);
+  rpc InspectDatabase(InspectDatabaseRequest) returns (InspectDatabaseResponse);
+  rpc OptimizeDatabase(OptimizeDatabaseRequest) returns (OptimizeDatabaseResponse);
+  rpc ExportDatabase(ExportDatabaseRequest) returns (ExportDatabaseResponse);
+  rpc ImportDatabase(ImportDatabaseRequest) returns (ImportDatabaseResponse);
+  rpc ChangeDatabasePassword(ChangeDatabasePasswordRequest) returns (ChangeDatabasePasswordResponse);
+  rpc QueryDatabase(QueryDatabaseRequest) returns (QueryDatabaseResponse);
+  rpc SyncWafAndIps(SyncWafAndIpsRequest) returns (SyncWafAndIpsResponse);
+  rpc ManageVpn(ManageVpnRequest) returns (ManageVpnResponse);
+  rpc ExecuteBackup(ExecuteBackupRequest) returns (ExecuteBackupResponse);
+  rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+}

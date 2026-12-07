@@ -15,7 +15,7 @@ if [ "$DRY" != "yes" ]; then read -r -p "Lanjut pasang CPanelRust? [y/N] " a; [ 
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y nginx postgresql mariadb-server php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip nodejs npm python3-venv certbot python3-certbot-nginx curl tar openssl
+apt-get install -y nginx postgresql mariadb-server php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip nodejs npm python3-venv certbot python3-certbot-nginx rclone redis-server docker.io wireguard-tools ufw curl tar openssl
 install -d -m 0755 /var/www/acme
 echo 'include /var/lib/cpanelrust/agent/nginx/sites-enabled/*.conf;' > /etc/nginx/conf.d/cpanelrust-sites.conf
 

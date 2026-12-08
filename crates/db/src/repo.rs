@@ -565,6 +565,7 @@ pub async fn get_backup_target_secret(
     Ok(row.map(|r| (r.get("ciphertext"), r.get("nonce"))))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn update_backup_target(
     pool: &PgPool,
     id: Uuid,

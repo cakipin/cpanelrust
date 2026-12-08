@@ -211,11 +211,7 @@ pub fn inspect_database(
     Ok((total, tables))
 }
 
-pub fn optimize_database(
-    engine: Engine,
-    db: &str,
-    dry_run: bool,
-) -> Result<(u32, String), String> {
+pub fn optimize_database(engine: Engine, db: &str, dry_run: bool) -> Result<(u32, String), String> {
     if !valid_ident(db) {
         return Err("identifier database tidak valid".into());
     }
@@ -244,7 +240,16 @@ pub fn optimize_database(
         Engine::Postgresql => {
             let (_, tables) = inspect_database(engine, db, false).unwrap_or((0, Vec::new()));
             let out = Command::new("runuser")
-                .args(["-u", "postgres", "--", "psql", "-d", db, "-c", "VACUUM ANALYZE;"])
+                .args([
+                    "-u",
+                    "postgres",
+                    "--",
+                    "psql",
+                    "-d",
+                    db,
+                    "-c",
+                    "VACUUM ANALYZE;",
+                ])
                 .output()
                 .map_err(|e| format!("gagal menjalankan VACUUM ANALYZE: {e}"))?;
             if !out.status.success() {
@@ -357,7 +362,11 @@ pub fn import_database(
     Ok((bytes, format!("Import SQL ke {db} berhasil ({bytes} B).")))
 }
 
-pub fn change_password_sql(engine: Engine, user: &str, new_password: &str) -> Result<String, String> {
+pub fn change_password_sql(
+    engine: Engine,
+    user: &str,
+    new_password: &str,
+) -> Result<String, String> {
     if !valid_ident(user) {
         return Err("identifier user database tidak valid".into());
     }
@@ -391,7 +400,9 @@ pub fn change_database_password(
         return Ok(format!("dry-run: password user {user} diperbarui"));
     }
     run_sql(engine, &sql)?;
-    Ok(format!("Password user database {user} berhasil diperbarui."))
+    Ok(format!(
+        "Password user database {user} berhasil diperbarui."
+    ))
 }
 
 #[derive(Debug, Clone)]
@@ -482,7 +493,10 @@ pub fn query_database(
         Engine::Mariadb => {
             let mut c = Command::new("mariadb");
             c.args(["--batch", db]);
-            (c, format!("SET SESSION max_statement_time=15;\n{trimmed}\n"))
+            (
+                c,
+                format!("SET SESSION max_statement_time=15;\n{trimmed}\n"),
+            )
         }
         Engine::Postgresql => {
             let mut c = Command::new("runuser");

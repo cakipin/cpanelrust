@@ -392,6 +392,7 @@ pub async fn list_ftp_users(
         .collect())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create_ftp_user(
     pool: &PgPool,
     tenant_id: Uuid,

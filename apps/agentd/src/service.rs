@@ -6,27 +6,27 @@ use proto::v1::{
     ContainerActionRequest, ContainerActionResponse, ContainerMsg, DbQueryRowMsg, DbTableStatMsg,
     DeleteSftpUserRequest, DeleteSftpUserResponse, DeleteSiteRequest, DeleteSiteResponse,
     DeployComposeRequest, DeployComposeResponse, DiskMetric, DropDatabaseRequest,
-    DropDatabaseResponse, ExportDatabaseRequest, ExportDatabaseResponse, FileChmodRequest,
-    FileChmodResponse, FileCompressRequest, FileCompressResponse, FileCopyRequest,
-    FileCopyResponse, FileDeleteRequest, FileDeleteResponse, FileEntryMsg, FileExtractRequest,
-    FileExtractResponse, FileListRequest, FileListResponse, FileMkdirRequest, FileMkdirResponse,
-    FileReadRequest, FileReadResponse, FileRenameRequest, FileRenameResponse, FileWriteRequest,
-    FileWriteResponse, GetAgentInfoRequest, GetAgentInfoResponse, GetHostMetricsRequest,
-    GetHostMetricsResponse, GetSiteLogsRequest, GetSiteLogsResponse, GetSiteVhostRequest,
-    GetSiteVhostResponse, ImportCustomCertificateRequest, ImportDatabaseRequest,
-    ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
+    DropDatabaseResponse, ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest,
+    ExportDatabaseResponse, FileChmodRequest, FileChmodResponse, FileCompressRequest,
+    FileCompressResponse, FileCopyRequest, FileCopyResponse, FileDeleteRequest, FileDeleteResponse,
+    FileEntryMsg, FileExtractRequest, FileExtractResponse, FileListRequest, FileListResponse,
+    FileMkdirRequest, FileMkdirResponse, FileReadRequest, FileReadResponse, FileRenameRequest,
+    FileRenameResponse, FileWriteRequest, FileWriteResponse, GetAgentInfoRequest,
+    GetAgentInfoResponse, GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest,
+    GetSiteLogsResponse, GetSiteVhostRequest, GetSiteVhostResponse, ImportCustomCertificateRequest,
+    ImportDatabaseRequest, ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
     InstallPhpVersionRequest, InstallPhpVersionResponse, InstallSiteAppRequest,
     InstallSiteAppResponse, IssueCertificateRequest, IssueCertificateResponse,
     ListContainersRequest, ListContainersResponse, ListPhpVersionsRequest, ListPhpVersionsResponse,
-    ManageVpnRequest, ManageVpnResponse, SyncWafAndIpsRequest, SyncWafAndIpsResponse,
-    ExecuteBackupRequest, ExecuteBackupResponse, RestoreBackupRequest, RestoreBackupResponse,
-    ListServicesRequest, ListServicesResponse, OptimizeDatabaseRequest, OptimizeDatabaseResponse,
-    PingRequest, PingResponse, ProvisionDatabaseRequest, ProvisionDatabaseResponse,
-    ProvisionSftpUserRequest, ProvisionSftpUserResponse, ProvisionSiteRequest,
-    ProvisionSiteResponse, QueryDatabaseRequest, QueryDatabaseResponse, RestartServiceRequest, RestartServiceResponse, ServiceStatusMsg,
-    SyncCronRequest, SyncCronResponse, SyncFirewallRulesRequest, SyncFirewallRulesResponse,
-    SyncSiteSecurityRequest, SyncSiteSecurityResponse, SyncSshKeysRequest, SyncSshKeysResponse,
-    UpdateSiteVhostRequest, UpdateSiteVhostResponse, ValidateComposeRequest,
+    ListServicesRequest, ListServicesResponse, ManageVpnRequest, ManageVpnResponse,
+    OptimizeDatabaseRequest, OptimizeDatabaseResponse, PingRequest, PingResponse,
+    ProvisionDatabaseRequest, ProvisionDatabaseResponse, ProvisionSftpUserRequest,
+    ProvisionSftpUserResponse, ProvisionSiteRequest, ProvisionSiteResponse, QueryDatabaseRequest,
+    QueryDatabaseResponse, RestartServiceRequest, RestartServiceResponse, RestoreBackupRequest,
+    RestoreBackupResponse, ServiceStatusMsg, SyncCronRequest, SyncCronResponse,
+    SyncFirewallRulesRequest, SyncFirewallRulesResponse, SyncSiteSecurityRequest,
+    SyncSiteSecurityResponse, SyncSshKeysRequest, SyncSshKeysResponse, SyncWafAndIpsRequest,
+    SyncWafAndIpsResponse, UpdateSiteVhostRequest, UpdateSiteVhostResponse, ValidateComposeRequest,
     ValidateComposeResponse,
 };
 use proxy_mgr::{install_app, AppInstallSpec, NginxManager, SiteProvisionSpec};
@@ -852,7 +852,11 @@ impl AgentService for AgentRpcService {
             "" | "restart" => "restart",
             "start" => "start",
             "stop" => "stop",
-            _ => return Err(Status::invalid_argument("action harus start, stop, atau restart")),
+            _ => {
+                return Err(Status::invalid_argument(
+                    "action harus start, stop, atau restart",
+                ))
+            }
         };
         if action == "stop" && matches!(svc, "nginx" | "postgresql") {
             return Err(Status::invalid_argument(
@@ -964,12 +968,11 @@ impl AgentService for AgentRpcService {
         let domain = r.domain.trim().to_lowercase();
         let email = r.email.trim().to_string();
         let nginx = NginxManager::new(self.config_base.clone(), self.dry_run);
-        let (ssl_issued, message) = tokio::task::spawn_blocking(move || {
-            nginx.configure_panel_domain(&domain, &email)
-        })
-        .await
-        .map_err(|e| Status::internal(format!("join error: {e}")))?
-        .map_err(Status::invalid_argument)?;
+        let (ssl_issued, message) =
+            tokio::task::spawn_blocking(move || nginx.configure_panel_domain(&domain, &email))
+                .await
+                .map_err(|e| Status::internal(format!("join error: {e}")))?
+                .map_err(Status::invalid_argument)?;
         Ok(Response::new(ConfigurePanelDomainResponse {
             code: AgentResultCode::Succeeded as i32,
             ssl_issued,
@@ -1333,10 +1336,11 @@ impl AgentService for AgentRpcService {
             postgres_dbs: r.postgres_dbs.clone(),
         };
         let dry = self.dry_run;
-        let out = tokio::task::spawn_blocking(move || crate::backup_mgr::execute_backup(dry, &spec))
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?
-            .map_err(Status::internal)?;
+        let out =
+            tokio::task::spawn_blocking(move || crate::backup_mgr::execute_backup(dry, &spec))
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+                .map_err(Status::internal)?;
         Ok(Response::new(ExecuteBackupResponse {
             code: AgentResultCode::Succeeded as i32,
             size_bytes: out.size_bytes,
@@ -1364,10 +1368,11 @@ impl AgentService for AgentRpcService {
             expected_sha256: r.expected_sha256.clone(),
         };
         let dry = self.dry_run;
-        let msg = tokio::task::spawn_blocking(move || crate::backup_mgr::restore_backup(dry, &spec))
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?
-            .map_err(Status::internal)?;
+        let msg =
+            tokio::task::spawn_blocking(move || crate::backup_mgr::restore_backup(dry, &spec))
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+                .map_err(Status::internal)?;
         Ok(Response::new(RestoreBackupResponse {
             code: AgentResultCode::Succeeded as i32,
             message: msg,
@@ -1400,7 +1405,8 @@ fn resolve_systemd_unit(name: &str) -> String {
         for cand in CANDIDATES {
             let sys_unit = format!("/lib/systemd/system/{cand}.service");
             let etc_unit = format!("/etc/systemd/system/{cand}.service");
-            if std::path::Path::new(&sys_unit).exists() || std::path::Path::new(&etc_unit).exists() {
+            if std::path::Path::new(&sys_unit).exists() || std::path::Path::new(&etc_unit).exists()
+            {
                 return cand.to_string();
             }
         }

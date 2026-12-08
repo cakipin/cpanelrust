@@ -52,8 +52,17 @@ fn apply_ufw_rule(delete: bool, action: &str, protocol: &str, port: u16, cidr: &
         ]);
     } else {
         cmd.args([
-            ufw_action, "proto", protocol, "from", cidr_clean, "to", "any", "port", &port_str,
-            "comment", "cpanelrust",
+            ufw_action,
+            "proto",
+            protocol,
+            "from",
+            cidr_clean,
+            "to",
+            "any",
+            "port",
+            &port_str,
+            "comment",
+            "cpanelrust",
         ]);
     }
     let _ = cmd.output();
@@ -138,7 +147,14 @@ pub fn sync_firewall_rules(
         }
 
         let body = next_set.into_iter().collect::<Vec<_>>().join("\n");
-        fs::write(&managed_path, if body.is_empty() { String::new() } else { format!("{body}\n") })?;
+        fs::write(
+            &managed_path,
+            if body.is_empty() {
+                String::new()
+            } else {
+                format!("{body}\n")
+            },
+        )?;
     }
 
     Ok(())
@@ -214,11 +230,7 @@ fn resolve_admin_authorized_keys() -> Option<PathBuf> {
     None
 }
 
-pub fn sync_ssh_keys(
-    base_dir: &Path,
-    keys: &[String],
-    dry_run: bool,
-) -> Result<(), HostSecError> {
+pub fn sync_ssh_keys(base_dir: &Path, keys: &[String], dry_run: bool) -> Result<(), HostSecError> {
     for k in keys {
         validate_ssh_pubkey(k).map_err(|e| HostSecError::Policy(e.to_string()))?;
     }

@@ -202,7 +202,7 @@ pub async fn list_sites(
     let rows = db::sites::list_sites(&st.pool, scope).await?;
     let items: Vec<Value> = rows
         .into_iter()
-        .filter(|r| allowed.as_ref().is_none_or(|set| set.contains(&r.id)))
+        .filter(|r| allowed.as_ref().map_or(true, |set| set.contains(&r.id)))
         .map(|r| {
             json!({
                 "id": r.id, "tenant_id": r.tenant_id, "tenant_name": r.tenant_name,
@@ -336,8 +336,8 @@ pub async fn create_site(
             let install =
                 crate::site_installer::after_create(&st, &s, req.auto_install, site_id).await;
             let cf_dns = if req.auto_cloudflare_dns {
-                let server_ip = std::env::var("PANEL_PUBLIC_IP")
-                    .unwrap_or_else(|_| "139.190.105.108".into());
+                let server_ip =
+                    std::env::var("PANEL_PUBLIC_IP").unwrap_or_else(|_| "139.190.105.108".into());
                 crate::cloudflare::create_dns_a_record(&st, &domain, &server_ip).await
             } else {
                 None
@@ -894,7 +894,9 @@ pub async fn delete_ftp_user(
     else {
         return Err(ApiError::BadRequest("ftp_user_not_found"));
     };
-    if let Err(e) = agent_client::delete_sftp_user(st.cfg.agent_socket_path.clone(), uname.clone()).await {
+    if let Err(e) =
+        agent_client::delete_sftp_user(st.cfg.agent_socket_path.clone(), uname.clone()).await
+    {
         tracing::warn!(username = %uname, error = %e, "gagal hapus OS SFTP user (non-fatal)");
     }
     db::repo::audit(

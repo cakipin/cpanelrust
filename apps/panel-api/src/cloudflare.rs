@@ -76,8 +76,8 @@ async fn cf_request(
     if !out.status.success() {
         return Err("koneksi ke Cloudflare API gagal".into());
     }
-    let parsed: Value =
-        serde_json::from_slice(&out.stdout).map_err(|_| "respons Cloudflare bukan JSON valid".to_string())?;
+    let parsed: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| "respons Cloudflare bukan JSON valid".to_string())?;
     if parsed.get("success").and_then(Value::as_bool) != Some(true) {
         let err_msg = parsed
             .get("errors")
@@ -163,7 +163,12 @@ pub async fn update_config(
     require_admin(&s)?;
     let existing = db::security::get_cloudflare_config(&st.pool).await?;
 
-    let zone_id = match req.zone_id.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+    let zone_id = match req
+        .zone_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
         Some(z) => validate_hex_id(z).map_err(|_| ApiError::BadRequest("invalid_zone_id"))?,
         None => existing.zone_id.clone(),
     };
@@ -184,13 +189,23 @@ pub async fn update_config(
         .map(str::to_lowercase)
         .unwrap_or(existing.zone_name);
 
-    let sealed_opt = match req.api_token.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+    let sealed_opt = match req
+        .api_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
         Some(tok) => {
             if tok.len() < 20 || tok.len() > 256 || tok.chars().any(char::is_whitespace) {
                 return Err(ApiError::BadRequest("invalid_api_token"));
             }
-            let sealed = db::crypto::seal(&st.key, tok.as_bytes(), "cloudflare_api_token", Some("cloudflare"))
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
+            let sealed = db::crypto::seal(
+                &st.key,
+                tok.as_bytes(),
+                "cloudflare_api_token",
+                Some("cloudflare"),
+            )
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
             Some(sealed)
         }
         None => None,
@@ -347,7 +362,12 @@ pub async fn purge_cache(
 // ---------- Internal Fail-Safe Hooks ----------
 
 /// Sinkronkan IPS Ban/Unban ke Cloudflare Edge IP Access Rules (non-blocking, fail-safe).
-pub async fn sync_ip_ban_to_edge(st: &AppState, ip: &str, reason: &str, block: bool) -> Option<String> {
+pub async fn sync_ip_ban_to_edge(
+    st: &AppState,
+    ip: &str,
+    reason: &str,
+    block: bool,
+) -> Option<String> {
     let Ok(Some((cfg, token))) = load_decrypted_creds(st).await else {
         return None;
     };
@@ -385,7 +405,10 @@ pub async fn sync_ip_ban_to_edge(st: &AppState, ip: &str, reason: &str, block: b
                         if rid.chars().all(|c| c.is_ascii_alphanumeric()) {
                             let _ = cf_request(
                                 "DELETE",
-                                &format!("/zones/{}/firewall/access_rules/rules/{rid}", cfg.zone_id),
+                                &format!(
+                                    "/zones/{}/firewall/access_rules/rules/{rid}",
+                                    cfg.zone_id
+                                ),
                                 &token,
                                 None,
                             )
@@ -443,7 +466,10 @@ mod tests {
 
     #[test]
     fn masks_ids_safely_without_leaking_middle() {
-        assert_eq!(mask_id("0123456789abcdef0123456789abcdef"), "0123••••••••cdef");
+        assert_eq!(
+            mask_id("0123456789abcdef0123456789abcdef"),
+            "0123••••••••cdef"
+        );
         assert_eq!(mask_id(""), "");
     }
 }

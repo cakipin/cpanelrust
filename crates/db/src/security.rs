@@ -150,15 +150,13 @@ pub async fn create_vpn_peer(
     allowed_ip: &str,
 ) -> Result<Uuid> {
     let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO vpn_peers (id, name, public_key, allowed_ip) VALUES ($1, $2, $3, $4)",
-    )
-    .bind(id)
-    .bind(name)
-    .bind(public_key)
-    .bind(allowed_ip)
-    .execute(pool)
-    .await?;
+    sqlx::query("INSERT INTO vpn_peers (id, name, public_key, allowed_ip) VALUES ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(name)
+        .bind(public_key)
+        .bind(allowed_ip)
+        .execute(pool)
+        .await?;
     Ok(id)
 }
 

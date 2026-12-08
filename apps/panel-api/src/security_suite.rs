@@ -36,10 +36,7 @@ async fn push_waf_to_agent(st: &AppState) -> Result<String, ApiError> {
     .map_err(ApiError::Internal)
 }
 
-pub async fn get_waf(
-    State(st): State<AppState>,
-    s: AuthSession,
-) -> Result<Json<Value>, ApiError> {
+pub async fn get_waf(State(st): State<AppState>, s: AuthSession) -> Result<Json<Value>, ApiError> {
     require_admin(&s)?;
     let cfg = db::security::get_waf_config(&st.pool).await?;
     let banned = db::security::list_banned_ips(&st.pool).await?;
@@ -210,18 +207,12 @@ async fn vpn_peer_msgs(st: &AppState) -> Result<Vec<VpnPeerMsg>, ApiError> {
         .collect())
 }
 
-pub async fn get_vpn(
-    State(st): State<AppState>,
-    s: AuthSession,
-) -> Result<Json<Value>, ApiError> {
+pub async fn get_vpn(State(st): State<AppState>, s: AuthSession) -> Result<Json<Value>, ApiError> {
     require_admin(&s)?;
-    let status = agent_client::manage_vpn(
-        st.cfg.agent_socket_path.clone(),
-        "status".into(),
-        vec![],
-    )
-    .await
-    .map_err(ApiError::Internal)?;
+    let status =
+        agent_client::manage_vpn(st.cfg.agent_socket_path.clone(), "status".into(), vec![])
+            .await
+            .map_err(ApiError::Internal)?;
     let peers = db::security::list_vpn_peers(&st.pool).await?;
     let peers_json: Vec<Value> = peers
         .into_iter()
@@ -264,13 +255,9 @@ pub async fn toggle_vpn(
     require_admin(&s)?;
     let peers = vpn_peer_msgs(&st).await?;
     let action = if req.enable { "enable" } else { "disable" };
-    let status = agent_client::manage_vpn(
-        st.cfg.agent_socket_path.clone(),
-        action.into(),
-        peers,
-    )
-    .await
-    .map_err(ApiError::Internal)?;
+    let status = agent_client::manage_vpn(st.cfg.agent_socket_path.clone(), action.into(), peers)
+        .await
+        .map_err(ApiError::Internal)?;
     db::repo::audit(
         &st.pool,
         Some(s.user_id),
@@ -349,13 +336,10 @@ pub async fn create_vpn_peer(
     // Jika wg0 aktif, langsung sync peer baru ke host
     let all_peers = vpn_peer_msgs(&st).await?;
     let server_pub = if kp.active || !kp.server_public_key.is_empty() {
-        let applied = agent_client::manage_vpn(
-            st.cfg.agent_socket_path.clone(),
-            "enable".into(),
-            all_peers,
-        )
-        .await
-        .map_err(ApiError::Internal)?;
+        let applied =
+            agent_client::manage_vpn(st.cfg.agent_socket_path.clone(), "enable".into(), all_peers)
+                .await
+                .map_err(ApiError::Internal)?;
         applied.server_public_key
     } else {
         kp.server_public_key
@@ -412,21 +396,14 @@ pub async fn delete_vpn_peer(
     let Some(name) = db::security::delete_vpn_peer(&st.pool, id).await? else {
         return Err(ApiError::BadRequest("peer_not_found"));
     };
-    let status = agent_client::manage_vpn(
-        st.cfg.agent_socket_path.clone(),
-        "status".into(),
-        vec![],
-    )
-    .await
-    .map_err(ApiError::Internal)?;
+    let status =
+        agent_client::manage_vpn(st.cfg.agent_socket_path.clone(), "status".into(), vec![])
+            .await
+            .map_err(ApiError::Internal)?;
     if status.active {
         let peers = vpn_peer_msgs(&st).await?;
-        let _ = agent_client::manage_vpn(
-            st.cfg.agent_socket_path.clone(),
-            "enable".into(),
-            peers,
-        )
-        .await;
+        let _ = agent_client::manage_vpn(st.cfg.agent_socket_path.clone(), "enable".into(), peers)
+            .await;
     }
     db::repo::audit(
         &st.pool,

@@ -170,23 +170,22 @@ pub async fn list_containers(
             .unwrap_or_default(),
         None => String::new(),
     };
-    let list = match agent_client::list_containers(st.cfg.agent_socket_path.clone(), tenant_name)
-        .await
-    {
-        Ok(v) => v,
-        Err(msg)
-            if msg.contains("Socket not found")
-                || msg.contains("docker.sock")
-                || msg.contains("No such file") =>
-        {
-            return Ok(Json(json!({
-                "items": [],
-                "docker_available": false,
-                "detail": "Docker daemon belum terpasang di host."
-            })));
-        }
-        Err(e) => return Err(ApiError::Internal(e)),
-    };
+    let list =
+        match agent_client::list_containers(st.cfg.agent_socket_path.clone(), tenant_name).await {
+            Ok(v) => v,
+            Err(msg)
+                if msg.contains("Socket not found")
+                    || msg.contains("docker.sock")
+                    || msg.contains("No such file") =>
+            {
+                return Ok(Json(json!({
+                    "items": [],
+                    "docker_available": false,
+                    "detail": "Docker daemon belum terpasang di host."
+                })));
+            }
+            Err(e) => return Err(ApiError::Internal(e)),
+        };
     let items: Vec<Value> = list
         .into_iter()
         .map(|c| {

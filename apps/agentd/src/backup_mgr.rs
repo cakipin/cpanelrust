@@ -99,7 +99,8 @@ pub fn execute_backup(dry_run: bool, spec: &BackupExecSpec) -> Result<BackupExec
     }
 
     let base_dir = PathBuf::from("/var/backups/cpanelrust");
-    fs::create_dir_all(&base_dir).map_err(|e| format!("mkdir /var/backups/cpanelrust gagal: {e}"))?;
+    fs::create_dir_all(&base_dir)
+        .map_err(|e| format!("mkdir /var/backups/cpanelrust gagal: {e}"))?;
     let tmp_dir = base_dir.join(format!("tmp-{stamp}"));
     let dbs_dir = tmp_dir.join("dbs");
     fs::create_dir_all(&dbs_dir).map_err(|e| format!("mkdir tmp dbs gagal: {e}"))?;
@@ -189,7 +190,11 @@ pub fn execute_backup(dry_run: bool, spec: &BackupExecSpec) -> Result<BackupExec
         let (s3_endpoint, bucket_path) = parse_s3_endpoint(&spec.endpoint)?;
         let remote_dest = format!("r2:{bucket_path}/{archive_name}");
         let up = Command::new("rclone")
-            .args(["copyto", archive_path.to_string_lossy().as_ref(), &remote_dest])
+            .args([
+                "copyto",
+                archive_path.to_string_lossy().as_ref(),
+                &remote_dest,
+            ])
             .env("RCLONE_CONFIG_R2_TYPE", "s3")
             .env("RCLONE_CONFIG_R2_PROVIDER", "Cloudflare")
             .env("RCLONE_CONFIG_R2_ACCESS_KEY_ID", spec.access_key_id.trim())
@@ -365,7 +370,9 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
 
     let (archive_path, remove_after) = if spec.target_type == "s3" {
         if spec.access_key_id.trim().is_empty() || spec.secret_access_key.trim().is_empty() {
-            return Err("Access Key ID dan Secret Access Key wajib diisi untuk restore S3/R2".into());
+            return Err(
+                "Access Key ID dan Secret Access Key wajib diisi untuk restore S3/R2".into(),
+            );
         }
         let (s3_endpoint, bucket_path) = parse_s3_endpoint(&spec.endpoint)?;
         let remote_src = format!("r2:{bucket_path}/{archive_name}");
@@ -404,7 +411,10 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
         }
         (p, false)
     } else {
-        return Err(format!("restore belum didukung untuk target {}", spec.target_type));
+        return Err(format!(
+            "restore belum didukung untuk target {}",
+            spec.target_type
+        ));
     };
 
     // Verifikasi integritas SHA-256 sebelum mengekstrak apa pun
@@ -554,6 +564,27 @@ mod tests {
             select_old_backups(items, 2),
             vec!["cpanelrust-backup-1700000100.tar.gz"]
         );
+    }
+
+    /// PoC QA live (dijalankan manual di VPS, `--ignored`): memanggil `restore_backup` asli
+    /// terhadap arsip uji lokal. Env: QA_ARCHIVE_NAME, QA_ENDPOINT, QA_SHA256, QA_EXPECT=ok|err.
+    #[test]
+    #[ignore]
+    fn live_restore_probe() {
+        let spec = BackupRestoreSpec {
+            target_type: "local".into(),
+            endpoint: std::env::var("QA_ENDPOINT").expect("QA_ENDPOINT"),
+            access_key_id: String::new(),
+            secret_access_key: String::new(),
+            archive_name: std::env::var("QA_ARCHIVE_NAME").expect("QA_ARCHIVE_NAME"),
+            expected_sha256: std::env::var("QA_SHA256").expect("QA_SHA256"),
+        };
+        let res = restore_backup(false, &spec);
+        println!("RESTORE_RESULT: {res:?}");
+        match std::env::var("QA_EXPECT").as_deref() {
+            Ok("err") => assert!(res.is_err()),
+            _ => assert!(res.is_ok()),
+        }
     }
 
     #[test]

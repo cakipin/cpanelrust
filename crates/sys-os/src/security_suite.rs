@@ -71,9 +71,7 @@ pub fn render_waf_http_conf(cfg: &WafConfigSpec, banned_ips: &[String]) -> Strin
             );
         }
         if cfg.block_xss {
-            uri_rules.push_str(
-                "    \"~*(<script|%3cscript|javascript:|onerror=|onload=)\" 1;\n",
-            );
+            uri_rules.push_str("    \"~*(<script|%3cscript|javascript:|onerror=|onload=)\" 1;\n");
         }
         if cfg.block_lfi {
             uri_rules.push_str(
@@ -183,14 +181,26 @@ pub fn sync_waf_and_ips(
             }
         }
         let stderr = String::from_utf8_lossy(&test.stderr);
-        return Err(HostSecError::Policy(format!("nginx -t gagal (rollback): {stderr}")));
+        return Err(HostSecError::Policy(format!(
+            "nginx -t gagal (rollback): {stderr}"
+        )));
     }
     let _ = Command::new("systemctl").args(["reload", "nginx"]).status();
 
     // Sync banned IPs ke UFW (idempoten)
     for ip in banned_ips {
         let _ = Command::new("ufw")
-            .args(["insert", "1", "deny", "from", ip, "to", "any", "comment", "cpanelrust-ips"])
+            .args([
+                "insert",
+                "1",
+                "deny",
+                "from",
+                ip,
+                "to",
+                "any",
+                "comment",
+                "cpanelrust-ips",
+            ])
             .output();
     }
 
@@ -229,7 +239,9 @@ pub fn vpn_generate_keypair(dry_run: bool) -> Result<(String, String), HostSecEr
     }
     let priv_out = Command::new("wg").arg("genkey").output()?;
     if !priv_out.status.success() {
-        return Err(HostSecError::Policy("wg genkey gagal (wireguard-tools belum terpasang?)".into()));
+        return Err(HostSecError::Policy(
+            "wg genkey gagal (wireguard-tools belum terpasang?)".into(),
+        ));
     }
     let priv_key = String::from_utf8_lossy(&priv_out.stdout).trim().to_string();
     let mut child = Command::new("wg")
@@ -319,7 +331,12 @@ pub fn vpn_apply(
         let mut st = vpn_status(true);
         st.active = enable;
         st.active_peers = peers.len() as u32;
-        st.detail = if enable { "dry-run active" } else { "dry-run stopped" }.into();
+        st.detail = if enable {
+            "dry-run active"
+        } else {
+            "dry-run stopped"
+        }
+        .into();
         return Ok(st);
     }
 
@@ -360,7 +377,9 @@ SaveConfig = false\n"
     let up = Command::new("wg-quick").args(["up", "wg0"]).output()?;
     if !up.status.success() {
         let err = String::from_utf8_lossy(&up.stderr);
-        return Err(HostSecError::Policy(format!("wg-quick up wg0 gagal: {err}")));
+        return Err(HostSecError::Policy(format!(
+            "wg-quick up wg0 gagal: {err}"
+        )));
     }
     let _ = Command::new("systemctl")
         .args(["enable", "wg-quick@wg0"])

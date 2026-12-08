@@ -151,7 +151,9 @@ pub async fn update_user_sites(
         json!({ "count": req.site_ids.len() }),
     )
     .await?;
-    Ok(Json(json!({ "ok": true, "assigned_site_ids": req.site_ids })))
+    Ok(Json(
+        json!({ "ok": true, "assigned_site_ids": req.site_ids }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -385,10 +387,13 @@ pub async fn restart_service(
     if action == "stop" && matches!(name.as_str(), "nginx" | "postgresql") {
         return Err(ApiError::BadRequest("critical_service_cannot_stop"));
     }
-    let message =
-        agent_client::restart_service(st.cfg.agent_socket_path.clone(), name.clone(), action.clone())
-            .await
-            .map_err(ApiError::Internal)?;
+    let message = agent_client::restart_service(
+        st.cfg.agent_socket_path.clone(),
+        name.clone(),
+        action.clone(),
+    )
+    .await
+    .map_err(ApiError::Internal)?;
     db::repo::audit(
         &st.pool,
         Some(s.user_id),
@@ -666,6 +671,27 @@ pub async fn list_backup_runs(
     Ok(Json(json!({ "items": items })))
 }
 
+static BACKUP_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Single-flight guard: hanya satu backup/restore boleh berjalan (host RAM kecil).
+struct BackupGuard;
+
+impl BackupGuard {
+    fn acquire() -> Result<Self, ApiError> {
+        use std::sync::atomic::Ordering;
+        BACKUP_BUSY
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| BackupGuard)
+            .map_err(|_| ApiError::Conflict("backup_or_restore_already_running"))
+    }
+}
+
+impl Drop for BackupGuard {
+    fn drop(&mut self) {
+        BACKUP_BUSY.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerBackupReq {
@@ -678,6 +704,7 @@ pub async fn trigger_backup_run(
     Json(req): Json<TriggerBackupReq>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     require_host_admin(&s)?;
+    let _backup_guard = BackupGuard::acquire()?;
     let targets = db::repo::list_backup_targets(&st.pool).await?;
     let target = targets
         .into_iter()
@@ -849,11 +876,14 @@ pub async fn restore_backup_run(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
     require_host_admin(&s)?;
+    let _backup_guard = BackupGuard::acquire()?;
     let run = db::repo::get_backup_run(&st.pool, id)
         .await?
         .ok_or(ApiError::BadRequest("backup_run_not_found"))?;
     if run.status != "succeeded" {
-        return Err(ApiError::BadRequest("only_succeeded_backup_can_be_restored"));
+        return Err(ApiError::BadRequest(
+            "only_succeeded_backup_can_be_restored",
+        ));
     }
     let archive_name = extract_archive_name(&run.notes)
         .ok_or(ApiError::BadRequest("archive_name_not_found_in_run"))?;
@@ -931,4 +961,17 @@ pub async fn restore_backup_run(
     .await?;
 
     Ok(Json(json!({ "ok": true, "message": resp.message })))
+}
+
+#[cfg(test)]
+mod backup_guard_tests {
+    use super::*;
+
+    #[test]
+    fn single_flight_guard_blocks_second_and_releases_on_drop() {
+        let first = BackupGuard::acquire().expect("first acquire");
+        assert!(matches!(BackupGuard::acquire(), Err(ApiError::Conflict(_))));
+        drop(first);
+        assert!(BackupGuard::acquire().is_ok());
+    }
 }

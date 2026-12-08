@@ -463,7 +463,7 @@ pub async fn install_app(
                 "{{\n  \"name\": \"{pkg_name}\",\n  \"version\": \"1.0.0\",\n  \"private\": true,\n  \"scripts\": {{\n    \"start\": \"node server.js\"\n  }},\n  \"engines\": {{\n    \"node\": \">=18\"\n  }}\n}}\n"
             );
             let welcome_html = crate::branded_templates::render_branded_welcome_html(
-                &domain,
+                domain,
                 "Node.js",
                 "Auto-Start Systemd",
             );
@@ -597,7 +597,7 @@ pub async fn install_app(
         }
         "python" => {
             let welcome_html = crate::branded_templates::render_branded_welcome_html(
-                &domain,
+                domain,
                 "Python 3",
                 "Auto-Start Systemd",
             );
@@ -676,7 +676,7 @@ pub async fn install_app(
         "php" => {
             crate::branded_templates::write_brand_logo(&spec.site_root)?;
             let welcome_html = crate::branded_templates::render_branded_welcome_html(
-                &domain,
+                domain,
                 "PHP-FPM",
                 "Dedicated Pool",
             );
@@ -716,7 +716,7 @@ pub async fn install_app(
         "static" => {
             crate::branded_templates::write_brand_logo(&spec.site_root)?;
             let index_html = crate::branded_templates::render_branded_welcome_html(
-                &domain,
+                domain,
                 "Static HTML/CSS/JS",
                 "Nginx HTTP/2",
             );

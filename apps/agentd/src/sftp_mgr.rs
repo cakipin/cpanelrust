@@ -160,7 +160,11 @@ fn reload_sshd_with_rollback(conf_path: &Path, prev: Option<String>) -> Result<(
     let ok = reload.as_ref().map(|o| o.status.success()).unwrap_or(false);
     if !ok {
         let fallback = Command::new("systemctl").args(["reload", "sshd"]).output();
-        if !fallback.as_ref().map(|o| o.status.success()).unwrap_or(false) {
+        if !fallback
+            .as_ref()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
             return Err("gagal reload service ssh/sshd".into());
         }
     }
@@ -212,7 +216,15 @@ pub fn provision_sftp_user(
         }
     } else {
         let _ = Command::new("usermod")
-            .args(["-d", &home, "-g", "www-data", "-s", "/usr/sbin/nologin", &uname])
+            .args([
+                "-d",
+                &home,
+                "-g",
+                "www-data",
+                "-s",
+                "/usr/sbin/nologin",
+                &uname,
+            ])
             .output();
     }
 
@@ -255,7 +267,9 @@ pub fn provision_sftp_user(
     let _ = Command::new("chmod").args(["0755", &chroot_dir]).output();
 
     // Pastikan grup www-data dapat menulis di direktori public/subpath
-    let _ = Command::new("chgrp").args(["-R", "www-data", &home]).output();
+    let _ = Command::new("chgrp")
+        .args(["-R", "www-data", &home])
+        .output();
     let _ = Command::new("chmod").args(["-R", "g+rwX", &home]).output();
 
     // Tulis blok Match User terisolasi + validasi sshd -t + reload

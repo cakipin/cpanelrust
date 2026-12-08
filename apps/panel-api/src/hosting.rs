@@ -70,7 +70,7 @@ pub async fn list_databases(
         .filter(|d| {
             allowed
                 .as_ref()
-                .is_none_or(|set| d.site_id.is_some_and(|sid| set.contains(&sid)))
+                .map_or(true, |set| d.site_id.is_some_and(|sid| set.contains(&sid)))
         })
         .map(|d| {
             json!({
@@ -278,7 +278,9 @@ pub async fn import_database(
         json!({ "bytes": bytes }),
     )
     .await?;
-    Ok(Json(json!({ "ok": true, "bytes": bytes, "message": message })))
+    Ok(Json(
+        json!({ "ok": true, "bytes": bytes, "message": message }),
+    ))
 }
 
 pub async fn inspect_database(

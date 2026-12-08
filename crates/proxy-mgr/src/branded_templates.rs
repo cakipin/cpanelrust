@@ -7,11 +7,19 @@ pub const CPANELRUST_LOGO_PNG: &[u8] = include_bytes!("../../../frontend/public/
 /// Tulis `logo.png` resmi CPanelRust ke root publik site.
 pub fn write_brand_logo(site_root: &Path) -> Result<(), ProxyError> {
     fs::create_dir_all(site_root)?;
-    atomic_write(&site_root.join("logo.png"), CPANELRUST_LOGO_PNG, Some(0o644))
+    atomic_write(
+        &site_root.join("logo.png"),
+        CPANELRUST_LOGO_PNG,
+        Some(0o644),
+    )
 }
 
 /// Hasilkan halaman Welcome/Landing Template bergaya CPanelRust (Dark/Light mode + logo + favicon).
-pub fn render_branded_welcome_html(domain: &str, runtime_label: &str, badge_detail: &str) -> String {
+pub fn render_branded_welcome_html(
+    domain: &str,
+    runtime_label: &str,
+    badge_detail: &str,
+) -> String {
     format!(
         r#"<!doctype html>
 <html lang="id" data-theme="dark">
@@ -89,7 +97,11 @@ pub fn write_wp_branded_theme(site_root: &Path) -> Result<(), ProxyError> {
     let theme_dir = site_root.join("wp-content/themes/cpanelrust-theme");
     let assets_dir = theme_dir.join("assets");
     fs::create_dir_all(&assets_dir)?;
-    atomic_write(&assets_dir.join("logo.png"), CPANELRUST_LOGO_PNG, Some(0o644))?;
+    atomic_write(
+        &assets_dir.join("logo.png"),
+        CPANELRUST_LOGO_PNG,
+        Some(0o644),
+    )?;
 
     let style_css = r#"/*
 Theme Name: CPanelRust Theme
@@ -285,11 +297,31 @@ add_action('wp_enqueue_scripts', function () {
 <?php get_footer(); ?>
 "##;
 
-    atomic_write(&theme_dir.join("style.css"), style_css.as_bytes(), Some(0o644))?;
-    atomic_write(&theme_dir.join("functions.php"), functions_php.as_bytes(), Some(0o644))?;
-    atomic_write(&theme_dir.join("header.php"), header_php.as_bytes(), Some(0o644))?;
-    atomic_write(&theme_dir.join("footer.php"), footer_php.as_bytes(), Some(0o644))?;
-    atomic_write(&theme_dir.join("index.php"), index_php.as_bytes(), Some(0o644))?;
+    atomic_write(
+        &theme_dir.join("style.css"),
+        style_css.as_bytes(),
+        Some(0o644),
+    )?;
+    atomic_write(
+        &theme_dir.join("functions.php"),
+        functions_php.as_bytes(),
+        Some(0o644),
+    )?;
+    atomic_write(
+        &theme_dir.join("header.php"),
+        header_php.as_bytes(),
+        Some(0o644),
+    )?;
+    atomic_write(
+        &theme_dir.join("footer.php"),
+        footer_php.as_bytes(),
+        Some(0o644),
+    )?;
+    atomic_write(
+        &theme_dir.join("index.php"),
+        index_php.as_bytes(),
+        Some(0o644),
+    )?;
     Ok(())
 }
 

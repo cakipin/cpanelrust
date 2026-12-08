@@ -92,7 +92,9 @@ impl NginxManager {
                 .args(["0755", &tenant_dir.to_string_lossy()])
                 .output();
         }
-        let _ = Command::new("chown").args(["root:root", &base_str]).output();
+        let _ = Command::new("chown")
+            .args(["root:root", &base_str])
+            .output();
         let _ = Command::new("chmod").args(["0755", &base_str]).output();
         let _ = Command::new("chown")
             .args(["-R", &format!("{os_user}:www-data"), doc_root])
@@ -149,16 +151,17 @@ impl NginxManager {
             let le_dir = PathBuf::from("/etc/letsencrypt/live").join(&spec.domain);
             let le_cert = le_dir.join("fullchain.pem");
             let le_key = le_dir.join("privkey.pem");
-            if le_cert.exists() && le_key.exists() {
-                if std::fs::create_dir_all(&cert_dir).is_ok()
-                    && std::fs::copy(&le_cert, &cert_path).is_ok()
-                    && std::fs::copy(&le_key, &key_path).is_ok()
-                {
-                    auto_attached_le = true;
-                }
+            if le_cert.exists()
+                && le_key.exists()
+                && std::fs::create_dir_all(&cert_dir).is_ok()
+                && std::fs::copy(&le_cert, &cert_path).is_ok()
+                && std::fs::copy(&le_key, &key_path).is_ok()
+            {
+                auto_attached_le = true;
             }
         }
-        let has_ssl = (spec.ssl_enabled || auto_attached_le) && cert_path.exists() && key_path.exists();
+        let has_ssl =
+            (spec.ssl_enabled || auto_attached_le) && cert_path.exists() && key_path.exists();
 
         let site_os_user = if !self.dry_run {
             Some(Self::ensure_site_os_isolation(&spec.domain, &spec.doc_root))
@@ -180,7 +183,10 @@ impl NginxManager {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(self.base_dir.join("logs"), fs::Permissions::from_mode(0o755));
+                let _ = fs::set_permissions(
+                    self.base_dir.join("logs"),
+                    fs::Permissions::from_mode(0o755),
+                );
                 let _ = fs::set_permissions(
                     self.base_dir.join("logs").join(&spec.tenant_name),
                     fs::Permissions::from_mode(0o755),
@@ -633,7 +639,11 @@ php_admin_value[error_log] = {}\n\
     /// Konfigurasi otomatis Nginx + SSL Let's Encrypt untuk custom domain Panel.
     /// Fail-safe: menyimpan backup `panel.conf` sebelumnya dan melakukan rollback otomatis
     /// bila validasi Nginx atau penerbitan Certbot gagal.
-    pub fn configure_panel_domain(&self, domain: &str, email: &str) -> Result<(bool, String), String> {
+    pub fn configure_panel_domain(
+        &self,
+        domain: &str,
+        email: &str,
+    ) -> Result<(bool, String), String> {
         let dom = domain.trim().to_lowercase();
         if dom.len() < 3
             || dom.len() > 253
@@ -663,7 +673,10 @@ php_admin_value[error_log] = {}\n\
             return Err("invalid_ssl_email".into());
         }
         if self.dry_run {
-            return Ok((true, format!("dry-run: SSL Let's Encrypt aktif untuk https://{dom}")));
+            return Ok((
+                true,
+                format!("dry-run: SSL Let's Encrypt aktif untuk https://{dom}"),
+            ));
         }
 
         let panel_conf_path = Path::new("/etc/nginx/sites-available/panel.conf");
@@ -746,7 +759,9 @@ server {{\n    listen 80;\n    listen [::]:80;\n    server_name {dom};\n\n\
             } else {
                 out_txt.trim().to_string()
             };
-            return Err(format!("Certbot gagal menerbitkan SSL untuk {dom}: {detail}"));
+            return Err(format!(
+                "Certbot gagal menerbitkan SSL untuk {dom}: {detail}"
+            ));
         }
 
         // Step C: Tulis HTTPS panel.conf penuh + security headers
@@ -789,11 +804,10 @@ server {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    ser
     location = /readyz  {{ proxy_pass http://127.0.0.1:8080; }}\n\n\
     location / {{ try_files $uri /index.html; }}\n}}\n"
         );
-        atomic_write(panel_conf_path, https_conf.as_bytes(), Some(0o644))
-            .map_err(|e| {
-                rollback_panel(&prev_conf);
-                format!("gagal menulis panel.conf HTTPS: {e}")
-            })?;
+        atomic_write(panel_conf_path, https_conf.as_bytes(), Some(0o644)).map_err(|e| {
+            rollback_panel(&prev_conf);
+            format!("gagal menulis panel.conf HTTPS: {e}")
+        })?;
         if let Err(e) = reload_nginx() {
             rollback_panel(&prev_conf);
             return Err(e);

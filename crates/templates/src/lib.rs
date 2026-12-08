@@ -213,13 +213,21 @@ mod tests {
             ssl_enabled: false,
             ssl_cert_path: None,
             ssl_key_path: None,
-            access_log_path: Some("/var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-access.log".into()),
-            error_log_path: Some("/var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-error.log".into()),
+            access_log_path: Some(
+                "/var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-access.log".into(),
+            ),
+            error_log_path: Some(
+                "/var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-error.log".into(),
+            ),
         })
         .unwrap();
         assert!(vhost.contains("server_name app.example.com;"));
-        assert!(vhost.contains("access_log /var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-access.log;"));
-        assert!(vhost.contains("error_log /var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-error.log warn;"));
+        assert!(vhost.contains(
+            "access_log /var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-access.log;"
+        ));
+        assert!(vhost.contains(
+            "error_log /var/lib/cpanelrust/agent/logs/t1/app.example.com/nginx-error.log warn;"
+        ));
         assert!(vhost.contains("fastcgi_pass unix:/run/php/php8.3-app.example.com.sock;"));
 
         let pool = render_php_fpm_pool(&PhpPoolSpec {

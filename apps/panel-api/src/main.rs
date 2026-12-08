@@ -2,6 +2,7 @@ mod admin;
 mod agent_client;
 mod alerts;
 mod auth;
+mod backup_sync;
 mod cloudflare;
 mod config;
 mod docker;

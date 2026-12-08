@@ -758,6 +758,7 @@ pub async fn trigger_backup_run(
         }
     }
 
+    let db_manifest_json = crate::backup_sync::build_manifest_json(&st.pool).await?;
     let exec_res = agent_client::execute_backup(
         st.cfg.agent_socket_path.clone(),
         proto::v1::ExecuteBackupRequest {
@@ -769,6 +770,7 @@ pub async fn trigger_backup_run(
             retention_days: u32::try_from(target.retention_days).unwrap_or(7),
             mariadb_dbs,
             postgres_dbs,
+            db_manifest_json,
         },
     )
     .await;
@@ -829,24 +831,6 @@ pub async fn trigger_backup_run(
     }
 }
 
-fn extract_archive_name(notes: &str) -> Option<String> {
-    let start = notes.find("cpanelrust-backup-")?;
-    let rest = &notes[start..];
-    let end = rest.find(".tar.gz")?;
-    let candidate = &rest[..end + ".tar.gz".len()];
-    if candidate.len() <= 96
-        && !candidate.contains("..")
-        && !candidate.contains('/')
-        && candidate
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
-    {
-        Some(candidate.to_string())
-    } else {
-        None
-    }
-}
-
 pub async fn delete_backup_run(
     State(st): State<AppState>,
     s: AuthSession,
@@ -885,7 +869,7 @@ pub async fn restore_backup_run(
             "only_succeeded_backup_can_be_restored",
         ));
     }
-    let archive_name = extract_archive_name(&run.notes)
+    let archive_name = crate::backup_sync::extract_archive_name(&run.notes)
         .ok_or(ApiError::BadRequest("archive_name_not_found_in_run"))?;
 
     let targets = db::repo::list_backup_targets(&st.pool).await?;
@@ -960,6 +944,16 @@ pub async fn restore_backup_run(
         }
     };
 
+    let relinked = crate::backup_sync::reconcile_restored_databases(&st, &resp).await?;
+    let final_msg = if relinked > 0 {
+        format!(
+            "{} · {} DB ditautkan ke panel & user dipulihkan",
+            resp.message, relinked
+        )
+    } else {
+        resp.message.clone()
+    };
+
     db::repo::audit(
         &st.pool,
         Some(s.user_id),
@@ -970,12 +964,13 @@ pub async fn restore_backup_run(
         json!({
             "target": target.name,
             "archive": archive_name,
-            "message": resp.message,
+            "relinked_dbs": relinked,
+            "message": final_msg,
         }),
     )
     .await?;
 
-    Ok(Json(json!({ "ok": true, "message": resp.message })))
+    Ok(Json(json!({ "ok": true, "message": final_msg })))
 }
 
 #[cfg(test)]

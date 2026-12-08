@@ -137,6 +137,43 @@ pub async fn list_databases(
         .collect())
 }
 
+#[derive(Debug, Clone)]
+pub struct DatabaseManifestRow {
+    pub tenant_id: Uuid,
+    pub site_id: Option<Uuid>,
+    pub domain: Option<String>,
+    pub engine: String,
+    pub db_name: String,
+    pub db_user: String,
+    pub ciphertext: Vec<u8>,
+    pub nonce: Vec<u8>,
+}
+
+pub async fn list_database_manifests(pool: &PgPool) -> Result<Vec<DatabaseManifestRow>> {
+    let rows = sqlx::query(
+        "SELECT d.tenant_id, d.site_id, st.domain, d.engine, d.db_name, d.db_user, s.ciphertext, s.nonce \
+         FROM database_resources d \
+         JOIN secrets s ON s.id = d.secret_id \
+         LEFT JOIN sites st ON st.id = d.site_id \
+         ORDER BY d.created_at DESC LIMIT 500",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| DatabaseManifestRow {
+            tenant_id: r.get("tenant_id"),
+            site_id: r.get("site_id"),
+            domain: r.get("domain"),
+            engine: r.get("engine"),
+            db_name: r.get("db_name"),
+            db_user: r.get("db_user"),
+            ciphertext: r.get("ciphertext"),
+            nonce: r.get("nonce"),
+        })
+        .collect())
+}
+
 pub async fn delete_database(pool: &PgPool, id: Uuid, scope_tenant: Option<Uuid>) -> Result<bool> {
     let mut tx = pool.begin().await?;
     let secret_id: Option<Uuid> = sqlx::query_scalar(

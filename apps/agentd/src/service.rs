@@ -1334,6 +1334,7 @@ impl AgentService for AgentRpcService {
             retention_days: r.retention_days,
             mariadb_dbs: r.mariadb_dbs.clone(),
             postgres_dbs: r.postgres_dbs.clone(),
+            db_manifest_json: r.db_manifest_json.clone(),
         };
         let dry = self.dry_run;
         let out =
@@ -1368,14 +1369,28 @@ impl AgentService for AgentRpcService {
             expected_sha256: r.expected_sha256.clone(),
         };
         let dry = self.dry_run;
-        let msg =
+        let out =
             tokio::task::spawn_blocking(move || crate::backup_mgr::restore_backup(dry, &spec))
                 .await
                 .map_err(|e| Status::internal(e.to_string()))?
                 .map_err(Status::internal)?;
         Ok(Response::new(RestoreBackupResponse {
             code: AgentResultCode::Succeeded as i32,
-            message: msg,
+            message: out.message,
+            db_manifest_json: out.db_manifest_json,
+            restored_mariadb_dbs: out.restored_mariadb_dbs,
+            restored_postgres_dbs: out.restored_postgres_dbs,
+            discovered_configs: out
+                .discovered_configs
+                .into_iter()
+                .map(|c| proto::v1::RestoredDbConfig {
+                    engine: c.engine,
+                    db_name: c.db_name,
+                    db_user: c.db_user,
+                    password: c.password,
+                    domain: c.domain,
+                })
+                .collect(),
         }))
     }
 }

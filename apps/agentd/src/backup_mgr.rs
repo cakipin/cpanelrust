@@ -14,6 +14,7 @@ pub struct BackupExecSpec {
     pub retention_days: u32,
     pub mariadb_dbs: Vec<String>,
     pub postgres_dbs: Vec<String>,
+    pub db_manifest_json: String,
 }
 
 pub struct BackupExecOutcome {
@@ -139,7 +140,15 @@ pub fn execute_backup(dry_run: bool, spec: &BackupExecSpec) -> Result<BackupExec
         }
     }
 
-    // 3. Kompres /var/www (jika ada) + tmp/dbs ke .tar.gz
+    // 3. Tulis manifest metadata DB terenkripsi (jika dikirim panel-api)
+    if !spec.db_manifest_json.trim().is_empty() {
+        let _ = fs::write(
+            dbs_dir.join("manifest.json"),
+            spec.db_manifest_json.as_bytes(),
+        );
+    }
+
+    // 4. Kompres /var/www (jika ada) + tmp/dbs ke .tar.gz
     let dest_dir = if spec.target_type == "local"
         && spec.endpoint.starts_with("/var/backups/")
         && !spec.endpoint.contains("..")
@@ -345,7 +354,203 @@ pub fn is_valid_archive_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
 }
 
-pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String, String> {
+#[derive(Debug)]
+pub struct DiscoveredDbConfig {
+    pub engine: String,
+    pub db_name: String,
+    pub db_user: String,
+    pub password: String,
+    pub domain: String,
+}
+
+#[derive(Debug)]
+pub struct BackupRestoreOutcome {
+    pub message: String,
+    pub db_manifest_json: String,
+    pub restored_mariadb_dbs: Vec<String>,
+    pub restored_postgres_dbs: Vec<String>,
+    pub discovered_configs: Vec<DiscoveredDbConfig>,
+}
+
+fn parse_php_define(content: &str, key: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let Some(pos) = trimmed.find("define") else {
+            continue;
+        };
+        let rest = trimmed[pos + "define".len()..].trim_start();
+        let Some(args) = rest.strip_prefix('(') else {
+            continue;
+        };
+        let mut parts = args.splitn(2, ',');
+        let k = parts
+            .next()?
+            .trim()
+            .trim_matches(|c| c == '\'' || c == '"')
+            .trim();
+        if k != key {
+            continue;
+        }
+        let v_part = parts.next()?.trim_start();
+        let quote = v_part.chars().next()?;
+        if quote != '\'' && quote != '"' {
+            continue;
+        }
+        let inner = &v_part[1..];
+        let mut out = String::new();
+        let mut escaped = false;
+        for ch in inner.chars() {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote {
+                return Some(out);
+            } else {
+                out.push(ch);
+            }
+        }
+    }
+    None
+}
+
+fn parse_env_value(content: &str, key: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if k.trim() != key {
+            continue;
+        }
+        let val = v.trim();
+        let unquoted = if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2)
+            || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2)
+        {
+            &val[1..val.len() - 1]
+        } else {
+            val
+        };
+        return Some(unquoted.to_string());
+    }
+    None
+}
+
+fn parse_database_url(url: &str) -> Option<(&'static str, String, String, String)> {
+    let (engine, rest) = if let Some(r) = url.strip_prefix("postgresql://") {
+        ("postgresql", r)
+    } else if let Some(r) = url.strip_prefix("postgres://") {
+        ("postgresql", r)
+    } else {
+        ("mariadb", url.strip_prefix("mysql://")?)
+    };
+    let (creds, host_db) = rest.split_once('@')?;
+    let (user, pass) = creds.split_once(':')?;
+    let (_, db_part) = host_db.split_once('/')?;
+    let db = db_part.split('?').next()?.trim();
+    if !safe_db_ident(db) || !safe_db_ident(user) || pass.is_empty() {
+        return None;
+    }
+    Some((engine, db.to_string(), user.to_string(), pass.to_string()))
+}
+
+fn scan_web_db_configs(www_root: &Path) -> Vec<DiscoveredDbConfig> {
+    let mut found = Vec::new();
+    let Ok(tenants) = fs::read_dir(www_root) else {
+        return found;
+    };
+    for tenant in tenants.flatten() {
+        if !tenant.path().is_dir() {
+            continue;
+        }
+        let Ok(sites) = fs::read_dir(tenant.path()) else {
+            continue;
+        };
+        for site in sites.flatten() {
+            let site_path = site.path();
+            if !site_path.is_dir() {
+                continue;
+            }
+            let domain = site.file_name().to_string_lossy().to_string();
+            for rel in ["public/wp-config.php", "wp-config.php"] {
+                let p = site_path.join(rel);
+                if let Ok(meta) = fs::metadata(&p) {
+                    if meta.len() <= 262_144 {
+                        if let Ok(txt) = fs::read_to_string(&p) {
+                            if let (Some(db), Some(user), Some(pass)) = (
+                                parse_php_define(&txt, "DB_NAME"),
+                                parse_php_define(&txt, "DB_USER"),
+                                parse_php_define(&txt, "DB_PASSWORD"),
+                            ) {
+                                if safe_db_ident(&db) && safe_db_ident(&user) && !pass.is_empty() {
+                                    found.push(DiscoveredDbConfig {
+                                        engine: "mariadb".into(),
+                                        db_name: db,
+                                        db_user: user,
+                                        password: pass,
+                                        domain: domain.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for rel in ["public/.env", ".env"] {
+                let p = site_path.join(rel);
+                if let Ok(meta) = fs::metadata(&p) {
+                    if meta.len() <= 262_144 {
+                        if let Ok(txt) = fs::read_to_string(&p) {
+                            if let Some(url) = parse_env_value(&txt, "DATABASE_URL") {
+                                if let Some((eng, db, user, pass)) = parse_database_url(&url) {
+                                    found.push(DiscoveredDbConfig {
+                                        engine: eng.into(),
+                                        db_name: db,
+                                        db_user: user,
+                                        password: pass,
+                                        domain: domain.clone(),
+                                    });
+                                }
+                            } else if let (Some(db), Some(user), Some(pass)) = (
+                                parse_env_value(&txt, "DB_DATABASE"),
+                                parse_env_value(&txt, "DB_USERNAME"),
+                                parse_env_value(&txt, "DB_PASSWORD"),
+                            ) {
+                                if safe_db_ident(&db) && safe_db_ident(&user) && !pass.is_empty() {
+                                    let conn = parse_env_value(&txt, "DB_CONNECTION")
+                                        .unwrap_or_default()
+                                        .to_lowercase();
+                                    let eng = if conn.contains("pg") || conn.contains("postgres") {
+                                        "postgresql"
+                                    } else {
+                                        "mariadb"
+                                    };
+                                    found.push(DiscoveredDbConfig {
+                                        engine: eng.into(),
+                                        db_name: db,
+                                        db_user: user,
+                                        password: pass,
+                                        domain: domain.clone(),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+pub fn restore_backup(
+    dry_run: bool,
+    spec: &BackupRestoreSpec,
+) -> Result<BackupRestoreOutcome, String> {
     let archive_name = spec.archive_name.trim();
     if !is_valid_archive_name(archive_name) {
         return Err("nama arsip backup tidak valid".into());
@@ -354,10 +559,13 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
         if spec.target_type == "s3" {
             let _ = parse_s3_endpoint(&spec.endpoint)?;
         }
-        return Ok(format!(
-            "dry-run restore {} <- {}",
-            spec.target_type, archive_name
-        ));
+        return Ok(BackupRestoreOutcome {
+            message: format!("dry-run restore {} <- {}", spec.target_type, archive_name),
+            db_manifest_json: String::new(),
+            restored_mariadb_dbs: Vec::new(),
+            restored_postgres_dbs: Vec::new(),
+            discovered_configs: Vec::new(),
+        });
     }
 
     let base_dir = PathBuf::from("/var/backups/cpanelrust");
@@ -460,9 +668,10 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
         Err(e) => errors.push(format!("tar tidak bisa dijalankan: {e}")),
     }
 
-    let mut restored_mdb = 0usize;
-    let mut restored_pg = 0usize;
+    let mut restored_mdb_list: Vec<String> = Vec::new();
+    let mut restored_pg_list: Vec<String> = Vec::new();
     let dbs_dir = tmp_dir.join("dbs");
+    let db_manifest_json = fs::read_to_string(dbs_dir.join("manifest.json")).unwrap_or_default();
     if let Ok(entries) = fs::read_dir(&dbs_dir) {
         let mut files: Vec<(String, PathBuf)> = entries
             .flatten()
@@ -506,7 +715,7 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
                     .output()
                 {
                     Ok(o) if o.status.success() => {
-                        restored_mdb += 1;
+                        restored_mdb_list.push(db.to_string());
                         details.push(format!("MariaDB {db} OK"));
                     }
                     Ok(o) => {
@@ -571,7 +780,7 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
                     .output()
                 {
                     Ok(o) if o.status.success() => {
-                        restored_pg += 1;
+                        restored_pg_list.push(db.to_string());
                         details.push(format!("PostgreSQL {db} OK"));
                     }
                     Ok(o) => errors.push(format!(
@@ -608,19 +817,28 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
         errors.push("/var/www tidak ada di server".into());
     }
 
+    let discovered_configs = scan_web_db_configs(Path::new("/var/www"));
     let _ = fs::remove_dir_all(&tmp_dir);
     if remove_after {
         let _ = fs::remove_file(&archive_path);
     }
 
     let summary = format!(
-        "{archive_name} · {restored_mdb} MariaDB, {restored_pg} PostgreSQL, /var/www {}",
+        "{archive_name} · {} MariaDB, {} PostgreSQL, /var/www {}",
+        restored_mdb_list.len(),
+        restored_pg_list.len(),
         if web_restored { "OK" } else { "GAGAL" }
     );
     if !errors.is_empty() {
         return Err(format!("Restore {summary}. Error: {}", errors.join(" | ")));
     }
-    Ok(format!("Restored {summary} ({})", details.join(", ")))
+    Ok(BackupRestoreOutcome {
+        message: format!("Restored {summary} ({})", details.join(", ")),
+        db_manifest_json,
+        restored_mariadb_dbs: restored_mdb_list,
+        restored_postgres_dbs: restored_pg_list,
+        discovered_configs,
+    })
 }
 
 #[cfg(test)]
@@ -686,5 +904,36 @@ mod tests {
         assert!(!is_valid_archive_name("../cpanelrust-backup-1.tar.gz"));
         assert!(!is_valid_archive_name("cpanelrust-backup-1/2.tar.gz"));
         assert!(!is_valid_archive_name("evil.tar.gz"));
+    }
+
+    #[test]
+    fn parses_wp_config_and_env_db_credentials() {
+        let wp = "\
+define( 'DB_NAME', 'wp_teswp_webmu_dev_371d66' );\n\
+define( 'DB_USER', 'u_teswp_webmu_dev_371d66' );\n\
+define( 'DB_PASSWORD', 'Z79u_IRTLt%exq=HJc@5DZ1J' );\n";
+        assert_eq!(
+            parse_php_define(wp, "DB_NAME").as_deref(),
+            Some("wp_teswp_webmu_dev_371d66")
+        );
+        assert_eq!(
+            parse_php_define(wp, "DB_USER").as_deref(),
+            Some("u_teswp_webmu_dev_371d66")
+        );
+        assert_eq!(
+            parse_php_define(wp, "DB_PASSWORD").as_deref(),
+            Some("Z79u_IRTLt%exq=HJc@5DZ1J")
+        );
+        assert_eq!(
+            parse_database_url(
+                "postgresql://u_app:Secret123456@127.0.0.1:5432/tesnode?sslmode=disable"
+            ),
+            Some((
+                "postgresql",
+                "tesnode".into(),
+                "u_app".into(),
+                "Secret123456".into()
+            ))
+        );
     }
 }

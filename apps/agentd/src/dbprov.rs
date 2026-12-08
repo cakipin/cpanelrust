@@ -72,7 +72,8 @@ pub fn provision_sql(
             format!(
                 "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{user}') THEN \
                  CREATE ROLE \"{user}\" LOGIN PASSWORD '{pw}'; ELSE ALTER ROLE \"{user}\" PASSWORD '{pw}'; END IF; END $$;\n\
-                 SELECT 'CREATE DATABASE \"{db}\" OWNER \"{user}\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{db}')\\gexec\n"
+                 SELECT 'CREATE DATABASE \"{db}\" OWNER \"{user}\"' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{db}')\\gexec\n\
+                 ALTER DATABASE \"{db}\" OWNER TO \"{user}\";\n"
             )
         }
     })

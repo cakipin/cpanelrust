@@ -661,6 +661,7 @@ message ExecuteBackupRequest {
   uint32 retention_days = 6;
   repeated string mariadb_dbs = 7;
   repeated string postgres_dbs = 8;
+  string db_manifest_json = 9;
 }
 
 message ExecuteBackupResponse {
@@ -681,9 +682,21 @@ message RestoreBackupRequest {
   string expected_sha256 = 7;
 }
 
+message RestoredDbConfig {
+  string engine = 1;
+  string db_name = 2;
+  string db_user = 3;
+  string password = 4;
+  string domain = 5;
+}
+
 message RestoreBackupResponse {
   AgentResultCode code = 1;
   string message = 2;
+  string db_manifest_json = 3;
+  repeated string restored_mariadb_dbs = 4;
+  repeated string restored_postgres_dbs = 5;
+  repeated RestoredDbConfig discovered_configs = 6;
 }
 
 service AgentService {

@@ -13,7 +13,9 @@ pub use sqlx::PgPool;
 
 pub async fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
     sqlx::postgres::PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(4)
+        .min_connections(1)
+        .idle_timeout(Some(std::time::Duration::from_secs(60)))
         .connect(url)
         .await
 }

@@ -80,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let sock = state.cfg.agent_socket_path.clone();
         let buf = state.metrics_history.clone();
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(30));
             loop {
                 ticker.tick().await;
                 if let Ok(m) = agent_client::get_host_metrics(sock.clone()).await {

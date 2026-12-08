@@ -311,7 +311,7 @@ export function SiteFilesTab({
           </button>
           {addMenuOpen && (
             <div
-              className="absolute left-0 right-0 mt-1.5 rounded-lg border py-1 z-20 shadow-lg"
+              className="absolute left-0 right-0 mt-1.5 rounded-xl border p-1 z-20 shadow-lg"
               style={{ background: "var(--bg-surface-elevated)", borderColor: "var(--border-strong)" }}
             >
               <button
@@ -320,9 +320,11 @@ export function SiteFilesTab({
                   setAddMenuOpen(false);
                   setPrompt({ kind: "new_file" });
                 }}
-                className="w-full px-3 py-2 text-left text-xs inline-flex items-center gap-2 hover:opacity-80 cursor-pointer"
+                className="w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center gap-2.5 transition-colors hover:bg-[var(--bg-canvas)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
               >
-                <FilePlus2 className="w-4 h-4" /> New File
+                <FilePlus2 className="w-4 h-4 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                <span>New File</span>
               </button>
               <button
                 type="button"
@@ -330,9 +332,11 @@ export function SiteFilesTab({
                   setAddMenuOpen(false);
                   setPrompt({ kind: "new_folder" });
                 }}
-                className="w-full px-3 py-2 text-left text-xs inline-flex items-center gap-2 hover:opacity-80 cursor-pointer"
+                className="w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center gap-2.5 transition-colors hover:bg-[var(--bg-canvas)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
               >
-                <FolderPlus className="w-4 h-4" /> New Folder
+                <FolderPlus className="w-4 h-4 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                <span>New Folder</span>
               </button>
               <button
                 type="button"
@@ -340,9 +344,11 @@ export function SiteFilesTab({
                   setAddMenuOpen(false);
                   uploadRef.current?.click();
                 }}
-                className="w-full px-3 py-2 text-left text-xs inline-flex items-center gap-2 hover:opacity-80 cursor-pointer"
+                className="w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center gap-2.5 transition-colors hover:bg-[var(--bg-canvas)] cursor-pointer"
+                style={{ color: "var(--text-primary)" }}
               >
-                <Upload className="w-4 h-4" /> Upload File (≤ 512 KB)
+                <Upload className="w-4 h-4 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                <span>Upload File (≤ 512 KB)</span>
               </button>
             </div>
           )}
@@ -531,9 +537,12 @@ export function SiteFilesTab({
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
-                {entries.map((entry) => {
+                {entries.map((entry, idx) => {
                   const full = relPath ? `${relPath}/${entry.name}` : entry.name;
                   const selected = selectedName === entry.name;
+                  const openUp = entries.length > 4 && idx >= entries.length - 3;
+                  const itemCls =
+                    "w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center gap-2.5 transition-colors hover:bg-[var(--bg-canvas)] cursor-pointer";
                   return (
                     <tr
                       key={entry.name}
@@ -605,7 +614,9 @@ export function SiteFilesTab({
                         {rowMenuName === entry.name && (
                           <div
                             onClick={(ev) => ev.stopPropagation()}
-                            className="absolute right-4 mt-1 w-44 rounded-lg border py-1 z-30 text-left shadow-lg"
+                            className={`absolute right-3 w-48 rounded-xl border p-1 z-30 text-left shadow-xl ${
+                              openUp ? "bottom-full mb-1" : "top-full mt-1"
+                            }`}
                             style={{ background: "var(--bg-surface-elevated)", borderColor: "var(--border-strong)" }}
                           >
                             {!entry.is_dir && (
@@ -616,17 +627,22 @@ export function SiteFilesTab({
                                     setRowMenuName(null);
                                     void openEditor(entry.name);
                                   }}
-                                  className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                                  className={itemCls}
+                                  style={{ color: "var(--text-primary)" }}
                                 >
-                                  Edit File
+                                  <Edit3 className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                                  <span>Edit File</span>
                                 </button>
                                 <a
                                   href={api.fileDownloadUrl(siteId, full)}
                                   onClick={() => setRowMenuName(null)}
-                                  className="block w-full px-3 py-1.5 text-xs hover:opacity-80"
+                                  className={itemCls}
+                                  style={{ color: "var(--text-primary)" }}
                                 >
-                                  Download
+                                  <Download className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                                  <span>Download</span>
                                 </a>
+                                <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
                               </>
                             )}
                             <button
@@ -635,9 +651,11 @@ export function SiteFilesTab({
                                 setRowMenuName(null);
                                 setPrompt({ kind: "rename", path: full, name: entry.name });
                               }}
-                              className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                              className={itemCls}
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              Rename
+                              <Pencil className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                              <span>Rename</span>
                             </button>
                             <button
                               type="button"
@@ -645,9 +663,11 @@ export function SiteFilesTab({
                                 setRowMenuName(null);
                                 setPrompt({ kind: "copy", path: full });
                               }}
-                              className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                              className={itemCls}
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              Copy
+                              <Copy className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                              <span>Copy</span>
                             </button>
                             <button
                               type="button"
@@ -655,9 +675,11 @@ export function SiteFilesTab({
                                 setRowMenuName(null);
                                 setPrompt({ kind: "move", path: full });
                               }}
-                              className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                              className={itemCls}
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              Move
+                              <FolderInput className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                              <span>Move</span>
                             </button>
                             <button
                               type="button"
@@ -665,9 +687,11 @@ export function SiteFilesTab({
                                 setRowMenuName(null);
                                 setChmodTarget({ path: full, mode: entry.permissions });
                               }}
-                              className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                              className={itemCls}
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              Permissions (Chmod)
+                              <Shield className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                              <span>Permissions (Chmod)</span>
                             </button>
                             <button
                               type="button"
@@ -675,9 +699,11 @@ export function SiteFilesTab({
                                 setRowMenuName(null);
                                 setPrompt({ kind: "compress", path: full, name: entry.name });
                               }}
-                              className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                              className={itemCls}
+                              style={{ color: "var(--text-primary)" }}
                             >
-                              Compress (.tar.gz)
+                              <Archive className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                              <span>Compress (.tar.gz)</span>
                             </button>
                             {!entry.is_dir && isArchiveName(entry.name) && (
                               <button
@@ -686,21 +712,25 @@ export function SiteFilesTab({
                                   setRowMenuName(null);
                                   setPrompt({ kind: "extract", path: full });
                                 }}
-                                className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
+                                className={itemCls}
+                                style={{ color: "var(--text-primary)" }}
                               >
-                                Extract Archive
+                                <PackageOpen className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} />
+                                <span>Extract Archive</span>
                               </button>
                             )}
+                            <div className="my-1 border-t" style={{ borderColor: "var(--border-subtle)" }} />
                             <button
                               type="button"
                               onClick={() => {
                                 setRowMenuName(null);
                                 setDelPath(full);
                               }}
-                              className="w-full px-3 py-1.5 text-xs hover:opacity-80 cursor-pointer"
-                              style={{ color: "var(--text-secondary)" }}
+                              className={itemCls}
+                              style={{ color: "var(--danger, var(--text-secondary))" }}
                             >
-                              Delete
+                              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>Delete</span>
                             </button>
                           </div>
                         )}

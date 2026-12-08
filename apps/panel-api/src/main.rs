@@ -7,6 +7,7 @@ mod cloudflare;
 mod config;
 mod docker;
 mod error;
+mod file_mgr;
 mod hosting;
 mod ratelimit;
 mod security_suite;
@@ -160,19 +161,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route(
             "/sites/{id}/files",
-            get(hosting::file_list).delete(hosting::file_delete),
+            get(file_mgr::file_list).delete(file_mgr::file_delete),
         )
         .route(
             "/sites/{id}/files/content",
-            get(hosting::file_read).post(hosting::file_write),
+            get(file_mgr::file_read).post(file_mgr::file_write),
         )
-        .route("/sites/{id}/files/mkdir", post(hosting::file_mkdir))
-        .route("/sites/{id}/files/rename", post(hosting::file_rename))
-        .route("/sites/{id}/files/copy", post(hosting::file_copy))
-        .route("/sites/{id}/files/chmod", post(hosting::file_chmod))
-        .route("/sites/{id}/files/compress", post(hosting::file_compress))
-        .route("/sites/{id}/files/extract", post(hosting::file_extract))
-        .route("/sites/{id}/files/download", get(hosting::file_download))
+        .route("/sites/{id}/files/mkdir", post(file_mgr::file_mkdir))
+        .route("/sites/{id}/files/rename", post(file_mgr::file_rename))
+        .route("/sites/{id}/files/copy", post(file_mgr::file_copy))
+        .route("/sites/{id}/files/chmod", post(file_mgr::file_chmod))
+        .route("/sites/{id}/files/compress", post(file_mgr::file_compress))
+        .route("/sites/{id}/files/extract", post(file_mgr::file_extract))
+        .route("/sites/{id}/files/download", get(file_mgr::file_download))
         .route(
             "/sites/{id}/crons",
             get(hosting::list_crons).post(hosting::create_cron),

@@ -346,6 +346,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+function toB64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 export const api = {
   me: () => request<SessionInfo>("/api/v1/me"),
   login: (username: string, password: string) =>
@@ -551,54 +561,60 @@ export const api = {
     }),
   fileList: (siteId: string, path = "") =>
     request<{ items: FileEntryItem[] }>(
-      `/api/v1/sites/${siteId}/files?path=${encodeURIComponent(path)}`,
+      `/api/v1/sites/${siteId}/files?path_b64=${toB64Url(path)}`,
     ),
   fileRead: (siteId: string, path: string) =>
     request<{ content: string }>(
-      `/api/v1/sites/${siteId}/files/content?path=${encodeURIComponent(path)}`,
+      `/api/v1/sites/${siteId}/files/content?path_b64=${toB64Url(path)}`,
     ),
   fileWrite: (siteId: string, path: string, content: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/content`, {
       method: "POST",
-      body: JSON.stringify({ path, content }),
+      body: JSON.stringify({ path_b64: toB64Url(path), content_b64: toB64Url(content) }),
     }),
   fileDelete: (siteId: string, path: string) =>
     request<{ ok: boolean }>(
-      `/api/v1/sites/${siteId}/files?path=${encodeURIComponent(path)}`,
+      `/api/v1/sites/${siteId}/files?path_b64=${toB64Url(path)}`,
       { method: "DELETE" },
     ),
   fileMkdir: (siteId: string, path: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/mkdir`, {
       method: "POST",
-      body: JSON.stringify({ path }),
+      body: JSON.stringify({ path_b64: toB64Url(path) }),
     }),
   fileRename: (siteId: string, from_path: string, to_path: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/rename`, {
       method: "POST",
-      body: JSON.stringify({ from_path, to_path }),
+      body: JSON.stringify({ from_path_b64: toB64Url(from_path), to_path_b64: toB64Url(to_path) }),
     }),
   fileCopy: (siteId: string, from_path: string, to_path: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/copy`, {
       method: "POST",
-      body: JSON.stringify({ from_path, to_path }),
+      body: JSON.stringify({ from_path_b64: toB64Url(from_path), to_path_b64: toB64Url(to_path) }),
     }),
   fileChmod: (siteId: string, path: string, mode: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/chmod`, {
       method: "POST",
-      body: JSON.stringify({ path, mode }),
+      body: JSON.stringify({ path_b64: toB64Url(path), mode }),
     }),
   fileCompress: (siteId: string, source_path: string, archive_path: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/compress`, {
       method: "POST",
-      body: JSON.stringify({ source_path, archive_path }),
+      body: JSON.stringify({
+        source_path_b64: toB64Url(source_path),
+        archive_path_b64: toB64Url(archive_path),
+      }),
     }),
   fileExtract: (siteId: string, archive_path: string, dest_path: string) =>
     request<{ ok: boolean }>(`/api/v1/sites/${siteId}/files/extract`, {
       method: "POST",
-      body: JSON.stringify({ archive_path, dest_path }),
+      body: JSON.stringify({
+        archive_path_b64: toB64Url(archive_path),
+        dest_path_b64: toB64Url(dest_path),
+      }),
     }),
   fileDownloadUrl: (siteId: string, path: string) =>
-    `/api/v1/sites/${siteId}/files/download?path=${encodeURIComponent(path)}`,
+    `/api/v1/sites/${siteId}/files/download?path_b64=${toB64Url(path)}`,
   cronsList: (siteId: string) =>
     request<{ items: CronJobItem[] }>(`/api/v1/sites/${siteId}/crons`),
   createCron: (siteId: string, schedule: string, command: string) =>

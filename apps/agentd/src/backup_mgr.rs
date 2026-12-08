@@ -436,8 +436,16 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
     let tmp_dir = base_dir.join(format!("restore-tmp-{stamp}"));
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("mkdir restore tmp gagal: {e}"))?;
 
-    // 1. Ekstrak folder dbs/ dan restore MariaDB + PostgreSQL
-    let _ = Command::new("tar")
+    let mut errors: Vec<String> = Vec::new();
+    let mut details: Vec<String> = Vec::new();
+    let short = |b: &[u8]| -> String {
+        let t = String::from_utf8_lossy(b);
+        let t = t.trim();
+        t.chars().take(300).collect::<String>()
+    };
+
+    // 1. Ekstrak folder dbs/ lalu restore MariaDB + PostgreSQL (setiap kegagalan dilaporkan)
+    match Command::new("tar")
         .args([
             "-xzf",
             archive_path.to_string_lossy().as_ref(),
@@ -445,66 +453,143 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
             tmp_dir.to_string_lossy().as_ref(),
             "dbs",
         ])
-        .output();
+        .output()
+    {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => errors.push(format!("ekstrak dbs/ gagal: {}", short(&o.stderr))),
+        Err(e) => errors.push(format!("tar tidak bisa dijalankan: {e}")),
+    }
 
     let mut restored_mdb = 0usize;
     let mut restored_pg = 0usize;
     let dbs_dir = tmp_dir.join("dbs");
     if let Ok(entries) = fs::read_dir(&dbs_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let fname = match entry.file_name().into_string() {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
+        let mut files: Vec<(String, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
+            .collect();
+        files.sort();
+        for (fname, path) in files {
             if let Some(db) = fname
                 .strip_prefix("mariadb-")
                 .and_then(|s| s.strip_suffix(".sql"))
             {
-                if safe_db_ident(db) {
-                    if let Ok(file) = fs::File::open(&path) {
-                        if let Ok(out) = Command::new("mysql")
-                            .arg(db)
-                            .stdin(Stdio::from(file))
-                            .output()
-                        {
-                            if out.status.success() {
-                                restored_mdb += 1;
-                            }
-                        }
+                if !safe_db_ident(db) {
+                    errors.push(format!("nama database MariaDB tidak valid: {db}"));
+                    continue;
+                }
+                let create = format!("CREATE DATABASE IF NOT EXISTS `{db}`");
+                match Command::new("mysql").args(["-e", &create]).output() {
+                    Ok(o) if o.status.success() => {}
+                    Ok(o) => {
+                        errors.push(format!(
+                            "MariaDB {db}: buat database gagal: {}",
+                            short(&o.stderr)
+                        ));
+                        continue;
+                    }
+                    Err(e) => {
+                        errors.push(format!("MariaDB {db}: mysql tidak bisa dijalankan: {e}"));
+                        continue;
+                    }
+                }
+                let file = match fs::File::open(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        errors.push(format!("MariaDB {db}: buka dump gagal: {e}"));
+                        continue;
+                    }
+                };
+                match Command::new("mysql")
+                    .arg(db)
+                    .stdin(Stdio::from(file))
+                    .output()
+                {
+                    Ok(o) if o.status.success() => {
+                        restored_mdb += 1;
+                        details.push(format!("MariaDB {db} OK"));
+                    }
+                    Ok(o) => {
+                        errors.push(format!("MariaDB {db}: restore gagal: {}", short(&o.stderr)))
+                    }
+                    Err(e) => {
+                        errors.push(format!("MariaDB {db}: mysql tidak bisa dijalankan: {e}"))
                     }
                 }
             } else if let Some(db) = fname
                 .strip_prefix("postgres-")
                 .and_then(|s| s.strip_suffix(".sql"))
             {
-                if safe_db_ident(db) {
-                    if let Ok(out) = Command::new("runuser")
-                        .args([
-                            "-u",
-                            "postgres",
-                            "--",
-                            "psql",
-                            "-d",
-                            db,
-                            "-f",
-                            path.to_string_lossy().as_ref(),
-                        ])
+                if !safe_db_ident(db) {
+                    errors.push(format!("nama database PostgreSQL tidak valid: {db}"));
+                    continue;
+                }
+                let exists = Command::new("runuser")
+                    .args([
+                        "-u",
+                        "postgres",
+                        "--",
+                        "psql",
+                        "-tAc",
+                        &format!("SELECT 1 FROM pg_database WHERE datname='{db}'"),
+                    ])
+                    .output();
+                let present = matches!(&exists, Ok(o) if o.status.success()
+                    && String::from_utf8_lossy(&o.stdout).trim() == "1");
+                if !present {
+                    match Command::new("runuser")
+                        .args(["-u", "postgres", "--", "createdb", db])
                         .output()
                     {
-                        if out.status.success() {
-                            restored_pg += 1;
+                        Ok(o) if o.status.success() => {}
+                        Ok(o) => {
+                            errors.push(format!(
+                                "PostgreSQL {db}: buat database gagal: {}",
+                                short(&o.stderr)
+                            ));
+                            continue;
+                        }
+                        Err(e) => {
+                            errors.push(format!("PostgreSQL {db}: createdb gagal: {e}"));
+                            continue;
                         }
                     }
                 }
+                match Command::new("runuser")
+                    .args([
+                        "-u",
+                        "postgres",
+                        "--",
+                        "psql",
+                        "-v",
+                        "ON_ERROR_STOP=1",
+                        "-d",
+                        db,
+                        "-f",
+                        path.to_string_lossy().as_ref(),
+                    ])
+                    .output()
+                {
+                    Ok(o) if o.status.success() => {
+                        restored_pg += 1;
+                        details.push(format!("PostgreSQL {db} OK"));
+                    }
+                    Ok(o) => errors.push(format!(
+                        "PostgreSQL {db}: restore gagal: {}",
+                        short(&o.stderr)
+                    )),
+                    Err(e) => errors.push(format!("PostgreSQL {db}: psql gagal: {e}")),
+                }
             }
         }
+    } else {
+        errors.push("folder dbs/ tidak ditemukan di arsip".into());
     }
 
     // 2. Ekstrak file web ke /var/www (tanpa folder dbs/)
     let mut web_restored = false;
     if Path::new("/var/www").is_dir() {
-        let tar_web = Command::new("tar")
+        match Command::new("tar")
             .args([
                 "--exclude=dbs",
                 "--exclude=./dbs",
@@ -513,10 +598,14 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
                 "-C",
                 "/var/www",
             ])
-            .output();
-        if let Ok(o) = tar_web {
-            web_restored = o.status.success();
+            .output()
+        {
+            Ok(o) if o.status.success() => web_restored = true,
+            Ok(o) => errors.push(format!("restore /var/www gagal: {}", short(&o.stderr))),
+            Err(e) => errors.push(format!("tar /var/www tidak bisa dijalankan: {e}")),
         }
+    } else {
+        errors.push("/var/www tidak ada di server".into());
     }
 
     let _ = fs::remove_dir_all(&tmp_dir);
@@ -524,10 +613,14 @@ pub fn restore_backup(dry_run: bool, spec: &BackupRestoreSpec) -> Result<String,
         let _ = fs::remove_file(&archive_path);
     }
 
-    Ok(format!(
-        "Restored {archive_name} · {restored_mdb} MariaDB, {restored_pg} PostgreSQL, /var/www {}",
-        if web_restored { "OK" } else { "skipped" }
-    ))
+    let summary = format!(
+        "{archive_name} · {restored_mdb} MariaDB, {restored_pg} PostgreSQL, /var/www {}",
+        if web_restored { "OK" } else { "GAGAL" }
+    );
+    if !errors.is_empty() {
+        return Err(format!("Restore {summary}. Error: {}", errors.join(" | ")));
+    }
+    Ok(format!("Restored {summary} ({})", details.join(", ")))
 }
 
 #[cfg(test)]

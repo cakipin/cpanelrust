@@ -147,6 +147,11 @@ export function BackupsPage({
     setBusy(true);
     try {
       const res = await api.backupRunRestore(restoreRun.id);
+      if (!res.ok) {
+        onToast("error", res.message || "Restore gagal.");
+        setRestoreRun(null);
+        return;
+      }
       onToast("success", res.message || "Backup berhasil di-restore.");
       setRestoreRun(null);
       await load();

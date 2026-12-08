@@ -942,8 +942,23 @@ pub async fn restore_backup_run(
             expected_sha256: run.sha256_manifest.clone(),
         },
     )
-    .await
-    .map_err(ApiError::Internal)?;
+    .await;
+    let resp = match resp {
+        Ok(r) => r,
+        Err(msg) => {
+            let _ = db::repo::audit(
+                &st.pool,
+                Some(s.user_id),
+                None,
+                "backup.run.restore",
+                Some(("backup_run", &id.to_string())),
+                "failure",
+                json!({ "target": target.name, "archive": archive_name, "error": msg }),
+            )
+            .await;
+            return Ok(Json(json!({ "ok": false, "message": msg })));
+        }
+    };
 
     db::repo::audit(
         &st.pool,

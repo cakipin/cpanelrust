@@ -1,5 +1,6 @@
 mod admin;
 mod agent_client;
+mod ai_audit;
 mod alerts;
 mod auth;
 mod backup_sync;
@@ -291,6 +292,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(cloudflare::set_security_level),
         )
         .route("/cloudflare/purge-cache", post(cloudflare::purge_cache))
+        .route(
+            "/security/ai-audit/config",
+            get(ai_audit::get_config).put(ai_audit::update_config),
+        )
+        .route(
+            "/security/ai-audit/runs",
+            get(ai_audit::list_runs).post(ai_audit::trigger_run),
+        )
+        .route(
+            "/security/ai-audit/runs/{id}",
+            axum::routing::delete(ai_audit::delete_run),
+        )
         .route("/admin/instance", get(admin::get_instance))
         .route(
             "/admin/instance/settings",

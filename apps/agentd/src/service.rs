@@ -2,18 +2,19 @@ use crate::gateway::SecurityGateway;
 use docker_engine::{validate_compose, DockerManager};
 use proto::v1::{
     agent_service_server::AgentService, AgentResultCode, ChangeDatabasePasswordRequest,
-    ChangeDatabasePasswordResponse, ConfigurePanelDomainRequest, ConfigurePanelDomainResponse,
-    ContainerActionRequest, ContainerActionResponse, ContainerMsg, DbQueryRowMsg, DbTableStatMsg,
-    DeleteSftpUserRequest, DeleteSftpUserResponse, DeleteSiteRequest, DeleteSiteResponse,
-    DeployComposeRequest, DeployComposeResponse, DiskMetric, DropDatabaseRequest,
-    DropDatabaseResponse, ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest,
-    ExportDatabaseResponse, FileChmodRequest, FileChmodResponse, FileCompressRequest,
-    FileCompressResponse, FileCopyRequest, FileCopyResponse, FileDeleteRequest, FileDeleteResponse,
-    FileEntryMsg, FileExtractRequest, FileExtractResponse, FileListRequest, FileListResponse,
-    FileMkdirRequest, FileMkdirResponse, FileReadRequest, FileReadResponse, FileRenameRequest,
-    FileRenameResponse, FileWriteRequest, FileWriteResponse, GetAgentInfoRequest,
-    GetAgentInfoResponse, GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest,
-    GetSiteLogsResponse, GetSiteVhostRequest, GetSiteVhostResponse, ImportCustomCertificateRequest,
+    ChangeDatabasePasswordResponse, CollectSecuritySignalsRequest, CollectSecuritySignalsResponse,
+    ConfigurePanelDomainRequest, ConfigurePanelDomainResponse, ContainerActionRequest,
+    ContainerActionResponse, ContainerMsg, DbQueryRowMsg, DbTableStatMsg, DeleteSftpUserRequest,
+    DeleteSftpUserResponse, DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest,
+    DeployComposeResponse, DiskMetric, DropDatabaseRequest, DropDatabaseResponse,
+    ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest, ExportDatabaseResponse,
+    FileChmodRequest, FileChmodResponse, FileCompressRequest, FileCompressResponse,
+    FileCopyRequest, FileCopyResponse, FileDeleteRequest, FileDeleteResponse, FileEntryMsg,
+    FileExtractRequest, FileExtractResponse, FileListRequest, FileListResponse, FileMkdirRequest,
+    FileMkdirResponse, FileReadRequest, FileReadResponse, FileRenameRequest, FileRenameResponse,
+    FileWriteRequest, FileWriteResponse, GetAgentInfoRequest, GetAgentInfoResponse,
+    GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest, GetSiteLogsResponse,
+    GetSiteVhostRequest, GetSiteVhostResponse, ImportCustomCertificateRequest,
     ImportDatabaseRequest, ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
     InstallPhpVersionRequest, InstallPhpVersionResponse, InstallSiteAppRequest,
     InstallSiteAppResponse, IssueCertificateRequest, IssueCertificateResponse,
@@ -23,7 +24,7 @@ use proto::v1::{
     ProvisionDatabaseRequest, ProvisionDatabaseResponse, ProvisionSftpUserRequest,
     ProvisionSftpUserResponse, ProvisionSiteRequest, ProvisionSiteResponse, QueryDatabaseRequest,
     QueryDatabaseResponse, RestartServiceRequest, RestartServiceResponse, RestoreBackupRequest,
-    RestoreBackupResponse, ServiceStatusMsg, SyncCronRequest, SyncCronResponse,
+    RestoreBackupResponse, ServiceStatusMsg, SuspiciousIpMsg, SyncCronRequest, SyncCronResponse,
     SyncFirewallRulesRequest, SyncFirewallRulesResponse, SyncSiteSecurityRequest,
     SyncSiteSecurityResponse, SyncSshKeysRequest, SyncSshKeysResponse, SyncWafAndIpsRequest,
     SyncWafAndIpsResponse, UpdateSiteVhostRequest, UpdateSiteVhostResponse, ValidateComposeRequest,
@@ -1391,6 +1392,40 @@ impl AgentService for AgentRpcService {
                     domain: c.domain,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn collect_security_signals(
+        &self,
+        req: Request<CollectSecuritySignalsRequest>,
+    ) -> Result<Response<CollectSecuritySignalsResponse>, Status> {
+        let uid = Self::peer_uid(&req);
+        self.gateway
+            .verify(uid, req.get_ref().envelope.as_ref())
+            .map_err(|e| *e)?;
+        let dry = self.dry_run;
+        let sig = tokio::task::spawn_blocking(move || crate::sec_scan::collect_signals(dry))
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        Ok(Response::new(CollectSecuritySignalsResponse {
+            code: AgentResultCode::Succeeded as i32,
+            ufw_active: sig.ufw_active,
+            ssh_failed_24h: sig.ssh_failed_24h,
+            top_suspicious_ips: sig
+                .top_suspicious_ips
+                .into_iter()
+                .map(|s| SuspiciousIpMsg {
+                    ip: s.ip,
+                    hits_403: s.hits_403,
+                    hits_404: s.hits_404,
+                    hits_5xx: s.hits_5xx,
+                    sample_uri: s.sample_uri,
+                })
+                .collect(),
+            suspicious_files: sig.suspicious_files,
+            world_writable_paths: sig.world_writable_paths,
+            open_listening_ports: sig.open_listening_ports,
+            ssh_password_auth_enabled: sig.ssh_password_auth_enabled,
         }))
     }
 }

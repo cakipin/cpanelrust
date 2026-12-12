@@ -699,6 +699,29 @@ message RestoreBackupResponse {
   repeated RestoredDbConfig discovered_configs = 6;
 }
 
+message SuspiciousIpMsg {
+  string ip = 1;
+  uint32 hits_403 = 2;
+  uint32 hits_404 = 3;
+  uint32 hits_5xx = 4;
+  string sample_uri = 5;
+}
+
+message CollectSecuritySignalsRequest {
+  RequestEnvelope envelope = 1;
+}
+
+message CollectSecuritySignalsResponse {
+  AgentResultCode code = 1;
+  bool ufw_active = 2;
+  uint32 ssh_failed_24h = 3;
+  repeated SuspiciousIpMsg top_suspicious_ips = 4;
+  repeated string suspicious_files = 5;
+  repeated string world_writable_paths = 6;
+  repeated string open_listening_ports = 7;
+  bool ssh_password_auth_enabled = 8;
+}
+
 service AgentService {
   rpc GetAgentInfo(GetAgentInfoRequest) returns (GetAgentInfoResponse);
   rpc GetHostMetrics(GetHostMetricsRequest) returns (GetHostMetricsResponse);
@@ -748,4 +771,5 @@ service AgentService {
   rpc ManageVpn(ManageVpnRequest) returns (ManageVpnResponse);
   rpc ExecuteBackup(ExecuteBackupRequest) returns (ExecuteBackupResponse);
   rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+  rpc CollectSecuritySignals(CollectSecuritySignalsRequest) returns (CollectSecuritySignalsResponse);
 }

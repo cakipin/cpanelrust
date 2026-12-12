@@ -175,6 +175,8 @@ pub struct CloudflareConfigRow {
     pub zone_name: String,
     pub account_id: String,
     pub token_secret_id: Option<Uuid>,
+    pub ai_token_secret_id: Option<Uuid>,
+    pub ai_model: String,
     pub sync_ips_to_edge: bool,
     pub auto_dns_proxied: bool,
     pub updated_at: DateTime<Utc>,
@@ -185,7 +187,8 @@ pub async fn get_cloudflare_config(pool: &PgPool) -> Result<CloudflareConfigRow>
         .execute(pool)
         .await?;
     let r = sqlx::query(
-        "SELECT zone_id, zone_name, account_id, token_secret_id, sync_ips_to_edge, auto_dns_proxied, updated_at \
+        "SELECT zone_id, zone_name, account_id, token_secret_id, ai_token_secret_id, ai_model, \
+         sync_ips_to_edge, auto_dns_proxied, updated_at \
          FROM cloudflare_config WHERE id = 1",
     )
     .fetch_one(pool)
@@ -195,6 +198,8 @@ pub async fn get_cloudflare_config(pool: &PgPool) -> Result<CloudflareConfigRow>
         zone_name: r.get("zone_name"),
         account_id: r.get("account_id"),
         token_secret_id: r.get("token_secret_id"),
+        ai_token_secret_id: r.get("ai_token_secret_id"),
+        ai_model: r.get("ai_model"),
         sync_ips_to_edge: r.get("sync_ips_to_edge"),
         auto_dns_proxied: r.get("auto_dns_proxied"),
         updated_at: r.get("updated_at"),
@@ -272,4 +277,183 @@ pub async fn get_cloudflare_secret(pool: &PgPool) -> Result<Option<(Vec<u8>, Vec
     .fetch_optional(pool)
     .await?;
     Ok(row.map(|r| (r.get("ciphertext"), r.get("nonce"))))
+}
+
+pub async fn get_cloudflare_ai_secret(pool: &PgPool) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
+    let row = sqlx::query(
+        "SELECT s.ciphertext, s.nonce \
+         FROM cloudflare_config c \
+         JOIN secrets s ON s.id = c.ai_token_secret_id \
+         WHERE c.id = 1 AND s.revoked_at IS NULL",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| (r.get("ciphertext"), r.get("nonce"))))
+}
+
+pub async fn upsert_ai_audit_config(
+    pool: &PgPool,
+    account_id: Option<&str>,
+    ai_model: &str,
+    new_sealed_ai_token: Option<(&[u8], &[u8])>,
+    clear_dedicated_token: bool,
+) -> Result<CloudflareConfigRow> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("INSERT INTO cloudflare_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+        .execute(&mut *tx)
+        .await?;
+    let prev_row =
+        sqlx::query("SELECT account_id, ai_token_secret_id FROM cloudflare_config WHERE id = 1")
+            .fetch_one(&mut *tx)
+            .await?;
+    let prev_account: String = prev_row.get("account_id");
+    let prev_secret: Option<Uuid> = prev_row.get("ai_token_secret_id");
+
+    let next_secret_id = if let Some((ct, nonce)) = new_sealed_ai_token {
+        let sid = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO secrets (id, tenant_id, purpose, ciphertext, nonce) \
+             VALUES ($1, NULL, 'cloudflare_ai_token', $2, $3)",
+        )
+        .bind(sid)
+        .bind(ct)
+        .bind(nonce)
+        .execute(&mut *tx)
+        .await?;
+        Some(sid)
+    } else if clear_dedicated_token {
+        None
+    } else {
+        prev_secret
+    };
+
+    let final_account = account_id.unwrap_or(&prev_account);
+    sqlx::query(
+        "UPDATE cloudflare_config \
+         SET account_id = $1, ai_token_secret_id = $2, ai_model = $3, updated_at = now() \
+         WHERE id = 1",
+    )
+    .bind(final_account)
+    .bind(next_secret_id)
+    .bind(ai_model)
+    .execute(&mut *tx)
+    .await?;
+
+    if new_sealed_ai_token.is_some() || clear_dedicated_token {
+        if let Some(old_sid) = prev_secret {
+            let _ = sqlx::query("DELETE FROM secrets WHERE id = $1")
+                .bind(old_sid)
+                .execute(&mut *tx)
+                .await;
+        }
+    }
+    tx.commit().await?;
+    get_cloudflare_config(pool).await
+}
+
+#[derive(Debug, Clone)]
+pub struct AiSecurityAuditRow {
+    pub id: Uuid,
+    pub score: i32,
+    pub model: String,
+    pub summary: String,
+    pub findings_json: serde_json::Value,
+    pub signals_summary_json: serde_json::Value,
+    pub duration_ms: i32,
+    pub status: String,
+    pub created_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+}
+
+pub struct NewAiSecurityAudit<'a> {
+    pub score: i32,
+    pub model: &'a str,
+    pub summary: &'a str,
+    pub findings_json: &'a serde_json::Value,
+    pub signals_summary_json: &'a serde_json::Value,
+    pub duration_ms: i32,
+    pub status: &'a str,
+    pub created_by: Option<Uuid>,
+}
+
+pub async fn insert_ai_security_audit(
+    pool: &PgPool,
+    rec: NewAiSecurityAudit<'_>,
+) -> Result<AiSecurityAuditRow> {
+    let id = Uuid::new_v4();
+    let r = sqlx::query(
+        "INSERT INTO ai_security_audits \
+         (id, score, model, summary, findings_json, signals_summary_json, duration_ms, status, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+         RETURNING id, score, model, summary, findings_json, signals_summary_json, duration_ms, status, created_by, created_at",
+    )
+    .bind(id)
+    .bind(rec.score.clamp(0, 100))
+    .bind(rec.model)
+    .bind(rec.summary)
+    .bind(rec.findings_json)
+    .bind(rec.signals_summary_json)
+    .bind(rec.duration_ms.max(0))
+    .bind(rec.status)
+    .bind(rec.created_by)
+    .fetch_one(pool)
+    .await?;
+    Ok(AiSecurityAuditRow {
+        id: r.get("id"),
+        score: r.get("score"),
+        model: r.get("model"),
+        summary: r.get("summary"),
+        findings_json: r.get("findings_json"),
+        signals_summary_json: r.get("signals_summary_json"),
+        duration_ms: r.get("duration_ms"),
+        status: r.get("status"),
+        created_by: r.get("created_by"),
+        created_at: r.get("created_at"),
+    })
+}
+
+pub async fn list_ai_security_audits(pool: &PgPool, limit: i64) -> Result<Vec<AiSecurityAuditRow>> {
+    let lim = limit.clamp(1, 50);
+    let rows = sqlx::query(
+        "SELECT id, score, model, summary, findings_json, signals_summary_json, duration_ms, status, created_by, created_at \
+         FROM ai_security_audits ORDER BY created_at DESC LIMIT $1",
+    )
+    .bind(lim)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| AiSecurityAuditRow {
+            id: r.get("id"),
+            score: r.get("score"),
+            model: r.get("model"),
+            summary: r.get("summary"),
+            findings_json: r.get("findings_json"),
+            signals_summary_json: r.get("signals_summary_json"),
+            duration_ms: r.get("duration_ms"),
+            status: r.get("status"),
+            created_by: r.get("created_by"),
+            created_at: r.get("created_at"),
+        })
+        .collect())
+}
+
+pub async fn delete_ai_security_audit(pool: &PgPool, id: Uuid) -> Result<bool> {
+    let res = sqlx::query("DELETE FROM ai_security_audits WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+pub async fn count_recent_failed_auth_events(pool: &PgPool) -> Result<i64> {
+    let cnt: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_events \
+         WHERE occurred_at > now() - interval '24 hours' \
+           AND action IN ('auth.login', 'auth.totp.verify') \
+           AND outcome IN ('failure', 'denied')",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(cnt)
 }

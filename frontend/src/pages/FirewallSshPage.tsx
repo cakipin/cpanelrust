@@ -1,4 +1,4 @@
-import { Cloud, KeyRound, Lock, Plus, RefreshCw, RotateCcw, Shield, ShieldAlert, Trash2 } from "lucide-react";
+import { Cloud, KeyRound, Lock, Plus, RefreshCw, RotateCcw, Shield, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type FirewallRuleItem, type SshKeyItem } from "../api";
 import {
@@ -9,10 +9,11 @@ import {
   StatusBadge,
   type ToastKind,
 } from "../components/UiPrimitives";
+import { AiSecurityAuditTab } from "./AiSecurityAuditTab";
 import { CloudflareEdgeTab, VpnTab, WafIpsTab } from "./SecuritySuiteTabs";
 
 export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: string) => void }) {
-  const [activeTab, setActiveTab] = useState<"firewall" | "ssh" | "waf" | "vpn" | "cloudflare">("firewall");
+  const [activeTab, setActiveTab] = useState<"firewall" | "ssh" | "waf" | "vpn" | "cloudflare" | "ai_audit">("firewall");
   const [rules, setRules] = useState<FirewallRuleItem[]>([]);
   const [keys, setKeys] = useState<SshKeyItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -240,6 +241,29 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
           >
             <Cloud className="w-4 h-4" />
             Cloudflare Edge
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "ai_audit"}
+            onClick={() => setActiveTab("ai_audit")}
+            className="min-h-10 px-4 rounded-lg border inline-flex items-center gap-2 text-sm font-medium cursor-pointer active:scale-[0.98]"
+            style={
+              activeTab === "ai_audit"
+                ? {
+                    background: "var(--accent-primary)",
+                    borderColor: "var(--accent-primary)",
+                    color: "var(--bg-surface)",
+                  }
+                : {
+                    background: "var(--bg-surface)",
+                    borderColor: "var(--border-strong)",
+                    color: "var(--text-primary)",
+                  }
+            }
+          >
+            <Sparkles className="w-4 h-4" />
+            AI Security Audit
           </button>
         </div>
 
@@ -493,6 +517,8 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
       {activeTab === "vpn" && <VpnTab onToast={onToast} />}
 
       {activeTab === "cloudflare" && <CloudflareEdgeTab onToast={onToast} />}
+
+      {activeTab === "ai_audit" && <AiSecurityAuditTab onToast={onToast} />}
 
       <ConfirmModal
         open={resetOpen}

@@ -862,4 +862,61 @@ export const api = {
     }),
   cloudflarePurgeCache: () =>
     request<{ ok: boolean; message: string }>("/api/v1/cloudflare/purge-cache", { method: "POST" }),
+  aiAuditConfigGet: () => request<AiAuditConfigStatus>("/api/v1/security/ai-audit/config"),
+  aiAuditConfigSave: (body: {
+    account_id?: string;
+    ai_api_token?: string;
+    clear_dedicated_token?: boolean;
+    model: string;
+  }) =>
+    request<{
+      ok: boolean;
+      configured: boolean;
+      account_id_masked: string;
+      has_dedicated_ai_token: boolean;
+      model: string;
+    }>("/api/v1/security/ai-audit/config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  aiAuditRunsList: () => request<{ items: AiAuditRunItem[] }>("/api/v1/security/ai-audit/runs"),
+  aiAuditTrigger: () =>
+    request<AiAuditRunItem>("/api/v1/security/ai-audit/runs", { method: "POST" }),
+  aiAuditDelete: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/security/ai-audit/runs/${id}`, { method: "DELETE" }),
 };
+
+export interface AiAuditModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiAuditConfigStatus {
+  configured: boolean;
+  account_id_masked: string;
+  has_shared_cf_token: boolean;
+  has_dedicated_ai_token: boolean;
+  model: string;
+  available_models: AiAuditModelOption[];
+}
+
+export interface AiAuditFinding {
+  severity: "critical" | "high" | "medium" | "low" | "info" | string;
+  category: string;
+  title: string;
+  evidence: string;
+  recommendation: string;
+  suggested_ban_ip?: string;
+}
+
+export interface AiAuditRunItem {
+  id: string;
+  score: number;
+  model: string;
+  summary: string;
+  findings: AiAuditFinding[];
+  signals_summary: Record<string, unknown>;
+  duration_ms: number;
+  status: string;
+  created_at: string;
+}

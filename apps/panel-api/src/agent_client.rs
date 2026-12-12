@@ -2,13 +2,14 @@
 use hyper_util::rt::TokioIo;
 use proto::v1::{
     agent_service_client::AgentServiceClient, ChangeDatabasePasswordRequest,
-    ConfigurePanelDomainRequest, ContainerActionRequest, ContainerMsg, CronItemMsg, DbTableStatMsg,
-    DeleteSftpUserRequest, DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest,
-    DropDatabaseRequest, ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest,
-    FileChmodRequest, FileCompressRequest, FileCopyRequest, FileDeleteRequest, FileEntryMsg,
-    FileExtractRequest, FileListRequest, FileMkdirRequest, FileReadRequest, FileRenameRequest,
-    FileWriteRequest, FirewallRuleMsg, GetAgentInfoRequest, GetAgentInfoResponse,
-    GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest, GetSiteVhostRequest,
+    CollectSecuritySignalsRequest, CollectSecuritySignalsResponse, ConfigurePanelDomainRequest,
+    ContainerActionRequest, ContainerMsg, CronItemMsg, DbTableStatMsg, DeleteSftpUserRequest,
+    DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest, DropDatabaseRequest,
+    ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest, FileChmodRequest,
+    FileCompressRequest, FileCopyRequest, FileDeleteRequest, FileEntryMsg, FileExtractRequest,
+    FileListRequest, FileMkdirRequest, FileReadRequest, FileRenameRequest, FileWriteRequest,
+    FirewallRuleMsg, GetAgentInfoRequest, GetAgentInfoResponse, GetHostMetricsRequest,
+    GetHostMetricsResponse, GetSiteLogsRequest, GetSiteVhostRequest,
     ImportCustomCertificateRequest, ImportDatabaseRequest, InspectDatabaseRequest,
     InstallPhpVersionRequest, InstallSiteAppRequest, InstallSiteAppResponse,
     IssueCertificateRequest, IssueCertificateResponse, ListContainersRequest,
@@ -887,6 +888,22 @@ pub async fn restore_backup(
         .restore_backup(g)
         .await
         .map_err(|e| format!("restore_backup gagal: {}", e.message()))?
+        .into_inner();
+    Ok(resp)
+}
+
+pub async fn collect_security_signals(
+    sock: PathBuf,
+) -> Result<CollectSecuritySignalsResponse, String> {
+    let mut client = connect_uds(sock).await?;
+    let mut g = tonic::Request::new(CollectSecuritySignalsRequest {
+        envelope: Some(envelope()),
+    });
+    g.set_timeout(std::time::Duration::from_secs(30));
+    let resp = client
+        .collect_security_signals(g)
+        .await
+        .map_err(|e| format!("collect_security_signals gagal: {}", e.message()))?
         .into_inner();
     Ok(resp)
 }

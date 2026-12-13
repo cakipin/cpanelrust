@@ -10,6 +10,7 @@ export interface SessionInfo {
   csrf: string;
   user: UserInfo;
   mfa: MfaState;
+  server_ip?: string | null;
 }
 
 export interface SystemStats {

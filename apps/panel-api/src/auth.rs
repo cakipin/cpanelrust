@@ -12,10 +12,36 @@ use axum::{
 use domain::user::{validate_password, validate_username};
 use serde::Deserialize;
 use serde_json::json;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    net::UdpSocket,
+    sync::OnceLock,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use totp_rs::{Algorithm, TOTP};
 
 const SESSION_HOURS: i32 = 8;
+
+fn detect_server_ip() -> Option<String> {
+    if let Ok(v) = std::env::var("PANEL_PUBLIC_IP") {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() && trimmed.parse::<std::net::IpAddr>().is_ok() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    let ip = sock.local_addr().ok()?.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        None
+    } else {
+        Some(ip.to_string())
+    }
+}
+
+pub(crate) fn server_ip() -> Option<&'static str> {
+    static IP: OnceLock<Option<String>> = OnceLock::new();
+    IP.get_or_init(detect_server_ip).as_deref()
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -134,7 +160,12 @@ pub async fn login(
         header::SET_COOKIE,
         cookie_header(&st, &token, i64::from(SESSION_HOURS) * 3600),
     );
-    let body = json!({ "csrf": csrf, "user": {"id": user.id, "username": user.username, "role": role}, "mfa": mfa });
+    let body = json!({
+        "csrf": csrf,
+        "user": {"id": user.id, "username": user.username, "role": role},
+        "mfa": mfa,
+        "server_ip": server_ip(),
+    });
     Ok((headers, Json(body)).into_response())
 }
 
@@ -168,6 +199,7 @@ pub async fn me(
         "csrf": session::csrf_for(&s.token),
         "user": {"id": s.user_id, "username": s.username, "role": s.actor.role.as_str()},
         "mfa": mfa,
+        "server_ip": server_ip(),
     })))
 }
 
@@ -297,4 +329,18 @@ pub async fn totp_verify(
     )
     .await?;
     Ok(Json(json!({ "mfa": "verified" })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_ip_is_none_or_valid_ip() {
+        if let Some(ip) = server_ip() {
+            let parsed: std::net::IpAddr = ip.parse().expect("server_ip must be a valid IP");
+            assert!(!parsed.is_loopback());
+            assert!(!parsed.is_unspecified());
+        }
+    }
 }

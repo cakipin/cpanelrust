@@ -104,6 +104,7 @@ export function App() {
           activeNav={activeNav}
           onSelectNav={setActiveNav}
           user={session.user}
+          serverIp={session.server_ip}
           dark={dark}
           onToggleTheme={() => setDark((d) => !d)}
           onRequestLogout={() => setLogoutOpen(true)}

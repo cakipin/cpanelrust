@@ -1,9 +1,11 @@
 import {
   Activity,
   Bell,
+  Check,
   ChevronLeft,
   ChevronRight,
   Container,
+  Copy,
   Database,
   FileText,
   Globe,
@@ -11,6 +13,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Server,
   Settings,
   Shield,
   Sun,
@@ -56,6 +59,7 @@ export function AppShell({
   activeNav,
   onSelectNav,
   user,
+  serverIp,
   dark,
   onToggleTheme,
   onRequestLogout,
@@ -64,6 +68,7 @@ export function AppShell({
   activeNav: NavId;
   onSelectNav: (id: NavId) => void;
   user: UserInfo;
+  serverIp?: string | null;
   dark: boolean;
   onToggleTheme: () => void;
   onRequestLogout: () => void;
@@ -71,6 +76,16 @@ export function AppShell({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [copiedIp, setCopiedIp] = useState(false);
+
+  function handleCopyIp() {
+    if (!serverIp) return;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(serverIp);
+    }
+    setCopiedIp(true);
+    window.setTimeout(() => setCopiedIp(false), 2000);
+  }
   const allowedIds = allowedNavIdsForRole(user.role);
   const visibleNavItems = NAV_ITEMS.filter((item) => allowedIds.includes(item.id));
 
@@ -136,25 +151,38 @@ export function AppShell({
           className={`h-16 flex items-center border-b px-3 ${collapsed ? "justify-center" : "justify-between"}`}
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          {!collapsed && (
-            <div className="flex items-center gap-2 min-w-0">
-              <img
-                src="/logo.png"
-                alt="CPanelRust"
-                className="w-8 h-8 object-contain shrink-0"
-              />
-              <span className="font-semibold text-base truncate">CPanelRust</span>
-            </div>
+          {collapsed ? (
+            <button
+              type="button"
+              onClick={() => setCollapsed(false)}
+              title="CPanelRust — Buka sidebar"
+              aria-label="CPanelRust — Buka sidebar"
+              className="w-10 h-10 rounded-lg flex items-center justify-center hover:opacity-85 active:scale-[0.98] focus-visible:ring-2 cursor-pointer transition"
+            >
+              <img src="/logo.png" alt="CPanelRust" className="w-8 h-8 object-contain" />
+            </button>
+          ) : (
+            <>
+              <div className="flex items-center gap-2 min-w-0">
+                <img
+                  src="/logo.png"
+                  alt="CPanelRust"
+                  className="w-8 h-8 object-contain shrink-0"
+                />
+                <span className="font-semibold text-base truncate">CPanelRust</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCollapsed(true)}
+                title="Lipat sidebar"
+                aria-label="Lipat sidebar"
+                className="w-10 h-10 rounded-lg flex items-center justify-center border hover:opacity-80 active:scale-[0.98] focus-visible:ring-2 cursor-pointer"
+                style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label={collapsed ? "Buka sidebar" : "Lipat sidebar"}
-            className="w-10 h-10 rounded-lg flex items-center justify-center border hover:opacity-80 focus-visible:ring-2 cursor-pointer"
-            style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
-          >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-          </button>
         </div>
 
         {navList(collapsed)}
@@ -195,7 +223,10 @@ export function AppShell({
               className="h-16 flex items-center justify-between px-4 border-b"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              <span className="font-semibold text-base">CPanelRust</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <img src="/logo.png" alt="CPanelRust" className="w-7 h-7 object-contain shrink-0" />
+                <span className="font-semibold text-base truncate">CPanelRust</span>
+              </div>
               <button
                 type="button"
                 aria-label="Tutup menu"
@@ -227,10 +258,51 @@ export function AppShell({
             >
               <Menu className="w-5 h-5" />
             </button>
+            {collapsed && (
+              <button
+                type="button"
+                onClick={() => setCollapsed(false)}
+                title="Buka sidebar"
+                aria-label="Buka sidebar"
+                className="hidden md:flex w-10 h-10 rounded-lg border items-center justify-center hover:opacity-80 active:scale-[0.98] focus-visible:ring-2 cursor-pointer shrink-0"
+                style={{ borderColor: "var(--border-subtle)", color: "var(--text-secondary)" }}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
             <h1 className="text-lg font-semibold truncate">{currentLabel}</h1>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {serverIp && (
+              <button
+                type="button"
+                onClick={handleCopyIp}
+                title={copiedIp ? "IP server disalin ke clipboard" : "Klik untuk menyalin IP server"}
+                aria-label={`IP Server ${serverIp}, klik untuk menyalin`}
+                className="min-h-10 px-2.5 sm:px-3 rounded-lg border inline-flex items-center gap-1.5 sm:gap-2 text-xs transition active:scale-[0.98] focus-visible:ring-2 cursor-pointer"
+                style={{
+                  background: "var(--bg-canvas)",
+                  borderColor: copiedIp ? "var(--status-safe-border)" : "var(--border-subtle)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ background: "var(--status-safe)" }}
+                />
+                <Server className="w-3.5 h-3.5 shrink-0 hidden sm:inline" style={{ color: "var(--text-muted)" }} />
+                <span className="hidden lg:inline text-[11px] font-medium" style={{ color: "var(--text-muted)" }}>
+                  IP
+                </span>
+                <span className="font-mono font-medium">{serverIp}</span>
+                {copiedIp ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--status-safe)" }} />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 shrink-0 hidden sm:inline" style={{ color: "var(--text-muted)" }} />
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleTheme}

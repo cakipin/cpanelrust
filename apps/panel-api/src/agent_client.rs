@@ -766,6 +766,8 @@ pub async fn import_database(
     sock: PathBuf,
     engine: String,
     db_name: String,
+    db_user: String,
+    db_password: String,
     sql_script: String,
 ) -> Result<(u64, String), String> {
     let mut client = connect_uds(sock).await?;
@@ -774,6 +776,8 @@ pub async fn import_database(
         engine,
         db_name,
         sql_script,
+        db_user,
+        db_password,
     });
     req.set_timeout(std::time::Duration::from_secs(90));
     let resp = client
@@ -808,6 +812,8 @@ pub async fn query_database(
     sock: PathBuf,
     engine: String,
     db_name: String,
+    db_user: String,
+    db_password: String,
     sql: String,
     max_rows: u32,
 ) -> Result<QueryDatabaseResponse, String> {
@@ -818,6 +824,8 @@ pub async fn query_database(
         db_name,
         sql,
         max_rows,
+        db_user,
+        db_password,
     });
     req.set_timeout(std::time::Duration::from_secs(30));
     let resp = client

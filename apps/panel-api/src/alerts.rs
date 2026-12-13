@@ -173,25 +173,107 @@ pub async fn test_alert_channel(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
     require_host_admin(&s)?;
-    let rows = db::repo::list_alert_channels(&st.pool).await?;
-    let target = rows
-        .into_iter()
-        .find(|c| c.id == id)
+    let (name, channel_type, ct, nonce_vec) = db::repo::get_alert_channel_secret(&st.pool, id)
+        .await?
         .ok_or(ApiError::BadRequest("channel_not_found"))?;
+    let nonce: [u8; 12] = nonce_vec
+        .try_into()
+        .map_err(|_| ApiError::Internal("alert_channel_nonce_invalid".into()))?;
+    let plain = db::crypto::open(
+        &st.key,
+        &db::crypto::Sealed {
+            ciphertext: ct,
+            nonce,
+        },
+        "alert_channel",
+        None,
+    )
+    .map_err(|e| ApiError::Internal(format!("dekripsi alert channel gagal: {e}")))?;
+    let url = String::from_utf8(plain)
+        .map_err(|_| ApiError::Internal("alert_channel_utf8_invalid".into()))?;
+    validate_webhook_url(&url).map_err(ApiError::BadRequest)?;
+
+    let body = match channel_type.as_str() {
+        "discord" => json!({ "content": format!("[CPanelRust] Test alert channel '{name}' berhasil tersambung.") }),
+        "slack" | "telegram" => {
+            json!({ "text": format!("[CPanelRust] Test alert channel '{name}' berhasil tersambung.") })
+        }
+        _ => json!({
+            "event": "cpanelrust.alert.test",
+            "channel": name,
+            "timestamp": Utc::now().to_rfc3339(),
+        }),
+    }
+    .to_string();
+
+    let url_owned = url.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<u16, String> {
+        let out = std::process::Command::new("curl")
+            .args([
+                "-sS",
+                "--proto",
+                "=https",
+                "--tlsv1.2",
+                "--max-time",
+                "8",
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/json",
+                "--data-raw",
+                &body,
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                &url_owned,
+            ])
+            .output()
+            .map_err(|e| format!("curl gagal dijalankan: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "koneksi webhook gagal: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let code_str = String::from_utf8_lossy(&out.stdout);
+        code_str
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| "kode HTTP webhook tidak valid".into())
+    })
+    .await
+    .map_err(|e| ApiError::Internal(format!("join error: {e}")))?;
+
+    let (ok, status_label, msg) = match res {
+        Ok(code) if (200..300).contains(&code) => (
+            true,
+            "success",
+            format!("Test alert terkirim ke '{name}' (HTTP {code})."),
+        ),
+        Ok(code) => (
+            false,
+            "failure",
+            format!("Webhook '{name}' menolak test alert (HTTP {code})."),
+        ),
+        Err(err) => (
+            false,
+            "failure",
+            format!("Gagal mengirim test alert ke '{name}': {err}"),
+        ),
+    };
+
     db::repo::audit(
         &st.pool,
         Some(s.user_id),
         None,
         "alert.channel.test",
-        Some(("alert_channel", &target.name)),
-        "success",
-        json!({ "type": target.channel_type }),
+        Some(("alert_channel", &name)),
+        status_label,
+        json!({ "type": channel_type, "ok": ok }),
     )
     .await?;
-    Ok(Json(json!({
-        "ok": true,
-        "message": format!("Test alert terkirim ke channel '{}' (SSRF-verified).", target.name)
-    })))
+    Ok(Json(json!({ "ok": ok, "message": msg })))
 }
 
 pub async fn delete_alert_channel(

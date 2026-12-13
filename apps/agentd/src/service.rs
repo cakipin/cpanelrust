@@ -645,7 +645,7 @@ impl AgentService for AgentRpcService {
             .iter()
             .map(|j| (j.schedule.clone(), j.command.clone()))
             .collect();
-        sys_os::cron::sync_tenant_cron(&self.config_base, &r.tenant_name, &pairs)
+        sys_os::cron::sync_tenant_cron(&self.config_base, &r.tenant_name, &pairs, self.dry_run)
             .map_err(Status::invalid_argument)?;
         Ok(Response::new(SyncCronResponse {
             code: AgentResultCode::Succeeded as i32,
@@ -1122,10 +1122,19 @@ impl AgentService for AgentRpcService {
             .map_err(|e| *e)?;
         let engine = crate::dbprov::Engine::parse(&r.engine).map_err(Status::invalid_argument)?;
         let db_name = r.db_name.clone();
+        let db_user = r.db_user.clone();
+        let db_password = r.db_password.clone();
         let sql_script = r.sql_script.clone();
         let dry_run = self.dry_run;
         let (bytes_imported, message) = tokio::task::spawn_blocking(move || {
-            crate::dbprov::import_database(engine, &db_name, &sql_script, dry_run)
+            crate::dbprov::import_database(
+                engine,
+                &db_name,
+                &db_user,
+                &db_password,
+                &sql_script,
+                dry_run,
+            )
         })
         .await
         .map_err(|e| Status::internal(format!("join error: {e}")))?
@@ -1173,11 +1182,21 @@ impl AgentService for AgentRpcService {
             .map_err(|e| *e)?;
         let engine = crate::dbprov::Engine::parse(&r.engine).map_err(Status::invalid_argument)?;
         let db_name = r.db_name.clone();
+        let db_user = r.db_user.clone();
+        let db_password = r.db_password.clone();
         let sql = r.sql.clone();
         let max_rows = if r.max_rows == 0 { 100 } else { r.max_rows };
         let dry_run = self.dry_run;
         let res = tokio::task::spawn_blocking(move || {
-            crate::dbprov::query_database(engine, &db_name, &sql, max_rows, dry_run)
+            crate::dbprov::query_database(
+                engine,
+                &db_name,
+                &db_user,
+                &db_password,
+                &sql,
+                max_rows,
+                dry_run,
+            )
         })
         .await
         .map_err(|e| Status::internal(format!("join error: {e}")))?

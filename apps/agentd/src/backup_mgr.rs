@@ -1,6 +1,7 @@
 //! Real Backup Engine (`agentd`): dump MariaDB/PostgreSQL + arsip `/var/www` + SHA-256 + upload Cloudflare R2 (S3) / Local.
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -102,9 +103,11 @@ pub fn execute_backup(dry_run: bool, spec: &BackupExecSpec) -> Result<BackupExec
     let base_dir = PathBuf::from("/var/backups/cpanelrust");
     fs::create_dir_all(&base_dir)
         .map_err(|e| format!("mkdir /var/backups/cpanelrust gagal: {e}"))?;
+    let _ = fs::set_permissions(&base_dir, fs::Permissions::from_mode(0o700));
     let tmp_dir = base_dir.join(format!("tmp-{stamp}"));
     let dbs_dir = tmp_dir.join("dbs");
     fs::create_dir_all(&dbs_dir).map_err(|e| format!("mkdir tmp dbs gagal: {e}"))?;
+    let _ = fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700));
 
     // 1. Dump MariaDB databases
     let mut dumped_mdb = 0usize;
@@ -570,6 +573,7 @@ pub fn restore_backup(
 
     let base_dir = PathBuf::from("/var/backups/cpanelrust");
     fs::create_dir_all(&base_dir).map_err(|e| format!("mkdir backup dir gagal: {e}"))?;
+    let _ = fs::set_permissions(&base_dir, fs::Permissions::from_mode(0o700));
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

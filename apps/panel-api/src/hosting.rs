@@ -250,6 +250,31 @@ pub struct ImportDatabaseReq {
     sql: String,
 }
 
+async fn load_database_password(
+    st: &AppState,
+    target: &db::hosting::DbResourceRow,
+) -> Result<String, ApiError> {
+    let (ct, nonce_vec) =
+        db::hosting::get_database_secret(&st.pool, target.id, Some(target.tenant_id))
+            .await?
+            .ok_or_else(|| ApiError::Internal("db_secret_missing".into()))?;
+    let nonce: [u8; 12] = nonce_vec
+        .try_into()
+        .map_err(|_| ApiError::Internal("db_secret_nonce_invalid".into()))?;
+    let aad = target.tenant_id.to_string();
+    let plain = db::crypto::open(
+        &st.key,
+        &db::crypto::Sealed {
+            ciphertext: ct,
+            nonce,
+        },
+        "db_pass",
+        Some(&aad),
+    )
+    .map_err(|e| ApiError::Internal(format!("dekripsi kredensial db gagal: {e}")))?;
+    String::from_utf8(plain).map_err(|_| ApiError::Internal("db_secret_utf8_invalid".into()))
+}
+
 pub async fn import_database(
     State(st): State<AppState>,
     s: AuthSession,
@@ -260,10 +285,13 @@ pub async fn import_database(
     if req.sql.trim().is_empty() || req.sql.len() > 2 * 1024 * 1024 || req.sql.contains('\0') {
         return Err(ApiError::BadRequest("invalid_sql"));
     }
+    let db_password = load_database_password(&st, &target).await?;
     let (bytes, message) = agent_client::import_database(
         st.cfg.agent_socket_path.clone(),
         target.engine.clone(),
         target.db_name.clone(),
+        target.db_user.clone(),
+        db_password,
         req.sql,
     )
     .await
@@ -368,10 +396,21 @@ pub async fn change_database_password(
         st.cfg.agent_socket_path.clone(),
         target.engine.clone(),
         target.db_user.clone(),
-        req.password,
+        req.password.clone(),
     )
     .await
     .map_err(ApiError::Internal)?;
+    let aad = target.tenant_id.to_string();
+    let sealed = db::crypto::seal(&st.key, req.password.as_bytes(), "db_pass", Some(&aad))
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    db::hosting::update_database_secret(
+        &st.pool,
+        target.id,
+        Some(target.tenant_id),
+        &sealed.ciphertext,
+        &sealed.nonce,
+    )
+    .await?;
     db::repo::audit(
         &st.pool,
         Some(s.user_id),
@@ -405,10 +444,13 @@ pub async fn query_database(
         return Err(ApiError::BadRequest("invalid_sql"));
     }
     let max_rows = req.max_rows.unwrap_or(100).clamp(1, 100);
+    let db_password = load_database_password(&st, &target).await?;
     let res = agent_client::query_database(
         st.cfg.agent_socket_path.clone(),
         target.engine.clone(),
         target.db_name.clone(),
+        target.db_user.clone(),
+        db_password,
         sql.to_string(),
         max_rows,
     )

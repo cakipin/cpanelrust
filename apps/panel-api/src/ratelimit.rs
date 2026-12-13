@@ -76,7 +76,10 @@ pub async fn rate_limit(
     next: Next,
 ) -> Response {
     let ip = client_ip(peer, &req);
-    let login = req.uri().path() == "/api/v1/auth/login";
+    let login = matches!(
+        req.uri().path(),
+        "/api/v1/auth/login" | "/api/v1/auth/totp/verify" | "/api/v1/auth/totp/enroll"
+    );
     let verdict = {
         let mut map = buckets().lock().unwrap_or_else(|e| e.into_inner());
         check(&mut map, ip, login, Instant::now())

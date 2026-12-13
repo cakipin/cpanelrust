@@ -93,6 +93,15 @@ pub async fn reset_login_failures(pool: &PgPool, user_id: Uuid) -> Result<()> {
     Ok(())
 }
 
+pub async fn is_user_locked(pool: &PgPool, user_id: Uuid) -> Result<bool> {
+    let locked: Option<bool> =
+        sqlx::query_scalar("SELECT COALESCE(locked_until > now(), false) FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(locked.unwrap_or(false))
+}
+
 // ---------- sesi ----------
 #[derive(Debug, Clone)]
 pub struct SessionRow {
@@ -360,6 +369,22 @@ pub async fn update_user_password(
 
 pub async fn delete_user_by_id(pool: &PgPool, user_id: Uuid) -> Result<bool> {
     let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE jobs SET actor_id = NULL WHERE actor_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    let _ = sqlx::query("UPDATE ai_security_audits SET created_by = NULL WHERE created_by = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await;
+    sqlx::query("DELETE FROM api_tokens WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM user_site_assignments WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = $1")
         .bind(user_id)
         .execute(&mut *tx)
@@ -762,6 +787,28 @@ pub async fn list_alert_channels(pool: &PgPool) -> Result<Vec<AlertChannelRow>> 
             created_at: r.get("created_at"),
         })
         .collect())
+}
+
+pub async fn get_alert_channel_secret(
+    pool: &PgPool,
+    id: Uuid,
+) -> Result<Option<(String, String, Vec<u8>, Vec<u8>)>> {
+    let row = sqlx::query(
+        "SELECT a.name, a.channel_type, s.ciphertext, s.nonce \
+         FROM alert_channels a JOIN secrets s ON s.id = a.secret_id \
+         WHERE a.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| {
+        (
+            r.get("name"),
+            r.get("channel_type"),
+            r.get("ciphertext"),
+            r.get("nonce"),
+        )
+    }))
 }
 
 pub async fn create_alert_channel(

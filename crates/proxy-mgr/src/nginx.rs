@@ -792,7 +792,11 @@ server {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    ser
     add_header X-Frame-Options DENY always;\n\
     add_header Referrer-Policy no-referrer always;\n\
     add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;\n\
-    add_header Content-Security-Policy \"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\" always;\n\n\
+    add_header Content-Security-Policy \"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\" always;\n\
+    include /etc/nginx/snippets/cpanelrust-waf-enforce*.conf;\n\n\
+    location ~ /\\.(?!well-known) {{\n\
+        deny all;\n\
+    }}\n\n\
     location /api/ {{\n\
         proxy_pass http://127.0.0.1:8080;\n\
         proxy_set_header Host $host;\n\

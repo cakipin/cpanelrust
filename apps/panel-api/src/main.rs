@@ -14,6 +14,7 @@ mod ratelimit;
 mod security_suite;
 mod session;
 mod site_installer;
+mod site_sec;
 mod sites;
 mod state;
 mod system;
@@ -137,9 +138,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/sites/{id}/wp-status", get(site_installer::wp_status))
         .route(
             "/sites/{id}/vhost",
-            get(sites::get_site_vhost).put(sites::update_site_vhost),
+            get(site_sec::get_site_vhost).put(site_sec::update_site_vhost),
         )
-        .route("/sites/{id}/logs", get(sites::get_site_logs))
+        .route("/sites/{id}/logs", get(site_sec::get_site_logs))
         .route(
             "/sites/{id}/certificate/issue",
             post(sites::issue_certificate),
@@ -150,15 +151,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route(
             "/sites/{id}/security",
-            get(sites::get_site_security).put(sites::update_site_security),
+            get(site_sec::get_site_security).put(site_sec::update_site_security),
         )
         .route(
             "/sites/{id}/ftp-users",
-            get(sites::list_ftp_users).post(sites::create_ftp_user),
+            get(site_sec::list_ftp_users).post(site_sec::create_ftp_user),
         )
         .route(
             "/sites/{id}/ftp-users/{ftp_id}",
-            axum::routing::delete(sites::delete_ftp_user),
+            axum::routing::delete(site_sec::delete_ftp_user),
         )
         .route(
             "/sites/{id}/files",

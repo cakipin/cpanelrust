@@ -218,6 +218,10 @@ pub async fn totp_verify(
     s: AuthSession,
     Json(req): Json<CodeReq>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    if db::repo::is_user_locked(&st.pool, s.user_id).await? {
+        let _ = db::repo::revoke_session(&st.pool, s.session_id).await;
+        return Err(ApiError::TooMany);
+    }
     if req.code.len() != 6 || !req.code.chars().all(|c| c.is_ascii_digit()) {
         return Err(ApiError::BadRequest("invalid_code"));
     }
@@ -259,18 +263,28 @@ pub async fn totp_verify(
         None => false,
     };
     if !ok {
+        db::repo::record_login_failure(&st.pool, s.user_id).await?;
+        let locked = db::repo::is_user_locked(&st.pool, s.user_id).await?;
+        if locked {
+            let _ = db::repo::revoke_session(&st.pool, s.session_id).await;
+        }
         db::repo::audit(
             &st.pool,
             Some(s.user_id),
             s.actor.tenant_id,
             "auth.totp.verify",
             None,
-            "failure",
-            json!({}),
+            if locked { "denied" } else { "failure" },
+            json!({ "locked": locked }),
         )
         .await?;
-        return Err(ApiError::Unauthorized);
+        return Err(if locked {
+            ApiError::TooMany
+        } else {
+            ApiError::Unauthorized
+        });
     }
+    db::repo::reset_login_failures(&st.pool, s.user_id).await?;
     db::repo::set_session_mfa(&st.pool, s.session_id).await?;
     db::repo::audit(
         &st.pool,

@@ -568,6 +568,8 @@ message ImportDatabaseRequest {
   string engine = 2;
   string db_name = 3;
   string sql_script = 4;
+  string db_user = 5;
+  string db_password = 6;
 }
 
 message ImportDatabaseResponse {
@@ -598,6 +600,8 @@ message QueryDatabaseRequest {
   string db_name = 3;
   string sql = 4;
   uint32 max_rows = 5;
+  string db_user = 6;
+  string db_password = 7;
 }
 
 message QueryDatabaseResponse {

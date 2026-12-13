@@ -312,6 +312,8 @@ pub fn extract_entry(root: &Path, archive_rel: &str, dest_rel: &str) -> Result<(
     }
 
     let extract = Command::new("tar")
+        .arg("--no-same-owner")
+        .arg("--no-same-permissions")
         .arg("-xzf")
         .arg(&archive)
         .arg("-C")

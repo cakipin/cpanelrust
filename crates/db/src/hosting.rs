@@ -76,6 +76,30 @@ pub async fn get_database_secret(
     Ok(row.map(|r| (r.get("ciphertext"), r.get("nonce"))))
 }
 
+pub async fn update_database_secret(
+    pool: &PgPool,
+    id: Uuid,
+    scope_tenant: Option<Uuid>,
+    ciphertext: &[u8],
+    nonce: &[u8],
+) -> Result<bool> {
+    let res = sqlx::query(
+        "UPDATE secrets s \
+            SET ciphertext = $1, nonce = $2 \
+           FROM database_resources d \
+          WHERE d.secret_id = s.id \
+            AND d.id = $3 \
+            AND ($4::uuid IS NULL OR d.tenant_id = $4)",
+    )
+    .bind(ciphertext)
+    .bind(nonce)
+    .bind(id)
+    .bind(scope_tenant)
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
 pub async fn create_database(pool: &PgPool, new: NewDbResource<'_>) -> Result<Uuid> {
     let mut tx = pool.begin().await?;
     let secret_id = Uuid::new_v4();

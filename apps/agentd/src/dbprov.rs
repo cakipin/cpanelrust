@@ -305,18 +305,50 @@ pub fn export_database(engine: Engine, db: &str, dry_run: bool) -> Result<String
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Blokir seluruh meta-command backslash `psql` (`\!`, `\c`, `\i`, `\o`, `\copy`, `\gexec`, dll.)
+/// agar klien `psql` tidak pernah mengeksekusi perintah shell atau berpindah database.
+pub fn reject_psql_meta_commands(sql: &str) -> Result<(), String> {
+    if sql.contains("\\!") {
+        return Err("meta-command shell psql (\\!) dilarang".into());
+    }
+    for line in sql.lines() {
+        let t = line.trim_start();
+        if t.starts_with('\\') {
+            return Err("meta-command backslash psql dilarang demi keamanan".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn drop_to_nobody(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    cmd.uid(65534).gid(65534);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn drop_to_nobody(_cmd: &mut Command) {}
+
 pub fn import_database(
     engine: Engine,
     db: &str,
+    db_user: &str,
+    db_password: &str,
     sql_script: &str,
     dry_run: bool,
 ) -> Result<(u64, String), String> {
-    if !valid_ident(db) {
-        return Err("identifier database tidak valid".into());
+    if !valid_ident(db) || !valid_ident(db_user) {
+        return Err("identifier database/user tidak valid".into());
+    }
+    if !valid_password(db_password) {
+        return Err("kredensial database tidak valid".into());
     }
     let bytes = sql_script.len() as u64;
     if bytes == 0 || bytes > 2 * 1024 * 1024 {
         return Err("ukuran script SQL harus antara 1 B hingga 2 MB".into());
+    }
+    if engine == Engine::Postgresql {
+        reject_psql_meta_commands(sql_script)?;
     }
     if dry_run {
         return Ok((bytes, format!("dry-run: {bytes} B SQL diimpor ke {db}")));
@@ -324,23 +356,28 @@ pub fn import_database(
     let mut cmd = match engine {
         Engine::Mariadb => {
             let mut c = Command::new("mariadb");
-            c.arg(db);
+            c.args(["--no-defaults", "-h", "127.0.0.1", "-u", db_user, db])
+                .env("MYSQL_PWD", db_password);
+            drop_to_nobody(&mut c);
             c
         }
         Engine::Postgresql => {
-            let mut c = Command::new("runuser");
+            let mut c = Command::new("psql");
             c.args([
-                "-u",
-                "postgres",
-                "--",
-                "psql",
+                "-X",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                db_user,
                 "-v",
                 "ON_ERROR_STOP=1",
                 "-d",
                 db,
                 "-f",
                 "-",
-            ]);
+            ])
+            .env("PGPASSWORD", db_password);
+            drop_to_nobody(&mut c);
             c
         }
     };
@@ -467,16 +504,24 @@ fn parse_tsv_result(raw: &str, limit: usize, elapsed_ms: u64) -> DbQueryResult {
 pub fn query_database(
     engine: Engine,
     db: &str,
+    db_user: &str,
+    db_password: &str,
     sql: &str,
     max_rows: u32,
     dry_run: bool,
 ) -> Result<DbQueryResult, String> {
-    if !valid_ident(db) {
-        return Err("identifier database tidak valid".into());
+    if !valid_ident(db) || !valid_ident(db_user) {
+        return Err("identifier database/user tidak valid".into());
+    }
+    if !valid_password(db_password) {
+        return Err("kredensial database tidak valid".into());
     }
     let trimmed = sql.trim();
     if trimmed.is_empty() || trimmed.len() > 32 * 1024 || trimmed.contains('\0') {
         return Err("query SQL tidak valid (maks 32 KB)".into());
+    }
+    if engine == Engine::Postgresql {
+        reject_psql_meta_commands(trimmed)?;
     }
     let limit = max_rows.clamp(1, 100) as usize;
     if dry_run {
@@ -493,19 +538,30 @@ pub fn query_database(
     let (mut cmd, full_sql) = match engine {
         Engine::Mariadb => {
             let mut c = Command::new("mariadb");
-            c.args(["--batch", db]);
+            c.args([
+                "--no-defaults",
+                "-h",
+                "127.0.0.1",
+                "-u",
+                db_user,
+                "--batch",
+                db,
+            ])
+            .env("MYSQL_PWD", db_password);
+            drop_to_nobody(&mut c);
             (
                 c,
                 format!("SET SESSION max_statement_time=15;\n{trimmed}\n"),
             )
         }
         Engine::Postgresql => {
-            let mut c = Command::new("runuser");
+            let mut c = Command::new("psql");
             c.args([
-                "-u",
-                "postgres",
-                "--",
-                "psql",
+                "-X",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                db_user,
                 "-q",
                 "-v",
                 "ON_ERROR_STOP=1",
@@ -518,7 +574,9 @@ pub fn query_database(
                 db,
                 "-f",
                 "-",
-            ]);
+            ])
+            .env("PGPASSWORD", db_password);
+            drop_to_nobody(&mut c);
             (c, format!("SET statement_timeout = '15s';\n{trimmed}\n"))
         }
     };
@@ -565,6 +623,44 @@ mod tests {
         assert!(provision_sql(Engine::Mariadb, "db_ok", "u'x", "passw0rd-long-enough").is_err());
         assert!(provision_sql(Engine::Postgresql, "db_ok", "user_ok", "short").is_err());
         assert!(drop_sql(Engine::Mariadb, "Bad-Name", "user_ok").is_err());
+    }
+
+    #[test]
+    fn rejects_psql_meta_commands_and_requires_tenant_credentials() {
+        assert!(reject_psql_meta_commands("\\! id").is_err());
+        assert!(reject_psql_meta_commands("SELECT 1;\n  \\c rustpanel").is_err());
+        assert!(reject_psql_meta_commands("SELECT 1; \\! cat /etc/passwd").is_err());
+        assert!(reject_psql_meta_commands("SELECT * FROM wp_posts LIMIT 10;").is_ok());
+
+        assert!(query_database(
+            Engine::Postgresql,
+            "app_db",
+            "",
+            "Passw0rd-Valid-1234",
+            "SELECT 1;",
+            10,
+            true
+        )
+        .is_err());
+        assert!(import_database(
+            Engine::Postgresql,
+            "app_db",
+            "u_app",
+            "Passw0rd-Valid-1234",
+            "\\! id",
+            true
+        )
+        .is_err());
+        assert!(query_database(
+            Engine::Postgresql,
+            "app_db",
+            "u_app",
+            "Passw0rd-Valid-1234",
+            "SELECT 1;",
+            10,
+            true
+        )
+        .is_ok());
     }
 
     #[test]

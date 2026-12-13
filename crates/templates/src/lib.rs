@@ -88,8 +88,15 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     include /etc/nginx/snippets/cpanelrust-waf-enforce*.conf;
 
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+
 {% if (runtime_type == "php" or runtime_type == "wordpress") and php_socket %}
     client_max_body_size 64m;
+    location ~* /(?:wp-content/uploads|uploads)/.*\.php$ {
+        deny all;
+    }
 {% if runtime_type == "wordpress" %}
     location = /xmlrpc.php {
         deny all;
@@ -265,6 +272,8 @@ mod tests {
         })
         .unwrap();
         assert!(wp_vhost.contains("location = /xmlrpc.php"));
+        assert!(wp_vhost.contains("location ~ /\\.(?!well-known)"));
+        assert!(wp_vhost.contains("wp-content/uploads|uploads"));
 
         let node_unit = render_app_service_unit(&AppServiceSpec {
             domain: "api.example.com".into(),

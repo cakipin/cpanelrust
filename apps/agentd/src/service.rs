@@ -24,8 +24,8 @@ use proto::v1::{
     ProvisionDatabaseRequest, ProvisionDatabaseResponse, ProvisionSftpUserRequest,
     ProvisionSftpUserResponse, ProvisionSiteRequest, ProvisionSiteResponse, QueryDatabaseRequest,
     QueryDatabaseResponse, RestartServiceRequest, RestartServiceResponse, RestoreBackupRequest,
-    RestoreBackupResponse, ServiceStatusMsg, SuspiciousIpMsg, SyncCronRequest, SyncCronResponse,
-    SyncFirewallRulesRequest, SyncFirewallRulesResponse, SyncSiteSecurityRequest,
+    RestoreBackupResponse, ServiceStatusMsg, SshAttackerMsg, SuspiciousIpMsg, SyncCronRequest,
+    SyncCronResponse, SyncFirewallRulesRequest, SyncFirewallRulesResponse, SyncSiteSecurityRequest,
     SyncSiteSecurityResponse, SyncSshKeysRequest, SyncSshKeysResponse, SyncWafAndIpsRequest,
     SyncWafAndIpsResponse, UpdateSiteVhostRequest, UpdateSiteVhostResponse, ValidateComposeRequest,
     ValidateComposeResponse,
@@ -1426,6 +1426,14 @@ impl AgentService for AgentRpcService {
             world_writable_paths: sig.world_writable_paths,
             open_listening_ports: sig.open_listening_ports,
             ssh_password_auth_enabled: sig.ssh_password_auth_enabled,
+            top_ssh_attackers: sig
+                .top_ssh_attackers
+                .into_iter()
+                .map(|a| SshAttackerMsg {
+                    ip: a.ip,
+                    failed_attempts: a.failed_attempts,
+                })
+                .collect(),
         }))
     }
 }

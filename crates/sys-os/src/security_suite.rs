@@ -44,14 +44,50 @@ pub fn validate_ban_ip(raw: &str) -> Result<String, HostSecError> {
     if s.is_empty() || s.len() > 64 || s.contains(char::is_whitespace) || s.contains(';') {
         return Err(HostSecError::Policy("IP tidak valid".into()));
     }
-    let ip_part = s.split('/').next().unwrap_or(s);
-    ip_part
+    let (ip_part, prefix_opt) = match s.split_once('/') {
+        Some((a, b)) => (a, Some(b)),
+        None => (s, None),
+    };
+    let parsed = ip_part
         .parse::<IpAddr>()
         .map_err(|_| HostSecError::Policy("format IP/CIDR tidak valid".into()))?;
-    if ip_part == "127.0.0.1" || ip_part == "::1" {
-        return Err(HostSecError::Policy("dilarang memblokir localhost".into()));
+    if let Some(p_str) = prefix_opt {
+        let prefix: u32 = p_str
+            .parse()
+            .map_err(|_| HostSecError::Policy("prefix CIDR tidak valid".into()))?;
+        let valid_range = match parsed {
+            IpAddr::V4(_) => (16..=32).contains(&prefix),
+            IpAddr::V6(_) => (48..=128).contains(&prefix),
+        };
+        if !valid_range {
+            return Err(HostSecError::Policy(
+                "prefix CIDR terlalu lebar (IPv4 >= /16, IPv6 >= /48)".into(),
+            ));
+        }
+    }
+    if !domain::host_sec::is_safe_public_ban_ip(parsed) {
+        return Err(HostSecError::Policy(
+            "dilarang memblokir IP lokal/privat atau IP Edge Cloudflare".into(),
+        ));
     }
     Ok(s.to_string())
+}
+
+/// Render `/etc/nginx/conf.d/00-cpanelrust-realip.conf` menggunakan CIDR resmi Cloudflare
+/// agar Nginx `ngx_http_realip_module` hanya mempercayai header `CF-Connecting-IP`
+/// bila koneksi TCP benar-benar datang dari Edge Cloudflare (menutup celah header spoofing).
+pub fn render_cloudflare_realip_conf() -> String {
+    let mut out = String::from(
+        "# Managed by CPanelRust - Verified Cloudflare RealIP (Anti-Header-Spoofing)\n",
+    );
+    for cidr in domain::host_sec::CLOUDFLARE_IPV4_CIDRS {
+        out.push_str(&format!("set_real_ip_from {cidr};\n"));
+    }
+    for cidr in domain::host_sec::CLOUDFLARE_IPV6_CIDRS {
+        out.push_str(&format!("set_real_ip_from {cidr};\n"));
+    }
+    out.push_str("real_ip_header CF-Connecting-IP;\nreal_ip_recursive on;\n");
+    out
 }
 
 pub fn render_waf_http_conf(cfg: &WafConfigSpec, banned_ips: &[String]) -> String {
@@ -96,9 +132,9 @@ pub fn render_waf_http_conf(cfg: &WafConfigSpec, banned_ips: &[String]) -> Strin
 
     format!(
         "# Managed by CPanelRust WAF & IPS\n\
-map $http_cf_connecting_ip $cpanelrust_client_ip {{\n\
-    default $http_cf_connecting_ip;\n\
-    \"\"      $remote_addr;\n\
+# $remote_addr sudah terverifikasi oleh ngx_http_realip_module (00-cpanelrust-realip.conf)\n\
+map $remote_addr $cpanelrust_client_ip {{\n\
+    default $remote_addr;\n\
 }}\n\n\
 map $cpanelrust_client_ip $cpanelrust_ip_banned {{\n\
     default 0;\n\
@@ -135,12 +171,14 @@ pub fn sync_waf_and_ips(
     for ip in banned_ips {
         validate_ban_ip(ip)?;
     }
+    let realip_conf = render_cloudflare_realip_conf();
     let http_conf = render_waf_http_conf(cfg, banned_ips);
     let snippet_conf = render_waf_enforce_snippet();
 
     if dry_run {
         let dir = config_base.join("security");
         fs::create_dir_all(&dir)?;
+        fs::write(dir.join("00-cpanelrust-realip.conf"), &realip_conf)?;
         fs::write(dir.join("cpanelrust-waf.conf"), &http_conf)?;
         fs::write(dir.join("cpanelrust-waf-enforce.conf"), snippet_conf)?;
         return Ok(format!(
@@ -150,20 +188,31 @@ pub fn sync_waf_and_ips(
         ));
     }
 
+    let realip_path = PathBuf::from("/etc/nginx/conf.d/00-cpanelrust-realip.conf");
     let conf_path = PathBuf::from("/etc/nginx/conf.d/cpanelrust-waf.conf");
     let snippet_dir = PathBuf::from("/etc/nginx/snippets");
     let snippet_path = snippet_dir.join("cpanelrust-waf-enforce.conf");
     fs::create_dir_all(&snippet_dir)?;
 
+    let prev_realip = fs::read_to_string(&realip_path).ok();
     let prev_conf = fs::read_to_string(&conf_path).ok();
     let prev_snippet = fs::read_to_string(&snippet_path).ok();
 
+    fs::write(&realip_path, &realip_conf)?;
     fs::write(&conf_path, &http_conf)?;
     fs::write(&snippet_path, snippet_conf)?;
 
     let test = Command::new("nginx").arg("-t").output()?;
     if !test.status.success() {
         // Fail-safe rollback!
+        match prev_realip {
+            Some(r) => {
+                let _ = fs::write(&realip_path, r);
+            }
+            None => {
+                let _ = fs::remove_file(&realip_path);
+            }
+        }
         match prev_conf {
             Some(c) => {
                 let _ = fs::write(&conf_path, c);
@@ -392,7 +441,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn renders_waf_conf_with_cloudflare_ip_and_rules() {
+    fn renders_waf_conf_with_verified_remote_addr_and_realip() {
         let cfg = WafConfigSpec {
             enabled: true,
             block_sqli: true,
@@ -403,18 +452,29 @@ mod tests {
             rate_limit_rpm: 15,
         };
         let out = render_waf_http_conf(&cfg, &["203.0.113.9".into()]);
-        assert!(out.contains("$http_cf_connecting_ip"));
+        assert!(out.contains("map $remote_addr $cpanelrust_client_ip"));
+        assert!(!out.contains("$http_cf_connecting_ip"));
         assert!(out.contains("203.0.113.9 1;"));
         assert!(out.contains("information_schema"));
         assert!(out.contains("sqlmap"));
         assert!(out.contains("rate=15r/m"));
+
+        let realip = render_cloudflare_realip_conf();
+        assert!(realip.contains("set_real_ip_from 172.64.0.0/13;"));
+        assert!(realip.contains("real_ip_header CF-Connecting-IP;"));
+        assert!(realip.contains("real_ip_recursive on;"));
     }
 
     #[test]
-    fn rejects_localhost_and_malformed_ban_ip() {
+    fn rejects_localhost_cloudflare_and_malformed_ban_ip() {
         assert!(validate_ban_ip("127.0.0.1").is_err());
         assert!(validate_ban_ip("::1").is_err());
+        assert!(validate_ban_ip("172.70.208.52").is_err());
+        assert!(validate_ban_ip("104.22.224.107").is_err());
+        assert!(validate_ban_ip("198.51.100.0/8").is_err());
         assert!(validate_ban_ip("1.2.3.4; return 200").is_err());
+        assert!(validate_ban_ip("92.118.39.77").is_ok());
         assert!(validate_ban_ip("198.51.100.42").is_ok());
+        assert!(validate_ban_ip("198.51.100.0/24").is_ok());
     }
 }

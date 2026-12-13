@@ -707,6 +707,11 @@ message SuspiciousIpMsg {
   string sample_uri = 5;
 }
 
+message SshAttackerMsg {
+  string ip = 1;
+  uint32 failed_attempts = 2;
+}
+
 message CollectSecuritySignalsRequest {
   RequestEnvelope envelope = 1;
 }
@@ -720,6 +725,7 @@ message CollectSecuritySignalsResponse {
   repeated string world_writable_paths = 6;
   repeated string open_listening_ports = 7;
   bool ssh_password_auth_enabled = 8;
+  repeated SshAttackerMsg top_ssh_attackers = 9;
 }
 
 service AgentService {

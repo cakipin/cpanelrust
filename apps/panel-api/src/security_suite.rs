@@ -129,15 +129,31 @@ pub async fn ban_ip(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     require_admin(&s)?;
     let ip = req.ip_cidr.trim();
-    let ip_part = ip.split('/').next().unwrap_or(ip);
-    if ip.is_empty()
-        || ip.len() > 64
-        || ip.contains(char::is_whitespace)
-        || ip_part.parse::<IpAddr>().is_err()
-        || ip_part == "127.0.0.1"
-        || ip_part == "::1"
-    {
+    let (ip_part, prefix_opt) = match ip.split_once('/') {
+        Some((a, b)) => (a, Some(b)),
+        None => (ip, None),
+    };
+    let parsed_ip = if ip.is_empty() || ip.len() > 64 || ip.contains(char::is_whitespace) {
         return Err(ApiError::BadRequest("invalid_ip_cidr"));
+    } else {
+        ip_part
+            .parse::<IpAddr>()
+            .map_err(|_| ApiError::BadRequest("invalid_ip_cidr"))?
+    };
+    if let Some(p_str) = prefix_opt {
+        let prefix: u32 = p_str
+            .parse()
+            .map_err(|_| ApiError::BadRequest("invalid_ip_cidr"))?;
+        let valid_range = match parsed_ip {
+            IpAddr::V4(_) => (16..=32).contains(&prefix),
+            IpAddr::V6(_) => (48..=128).contains(&prefix),
+        };
+        if !valid_range {
+            return Err(ApiError::BadRequest("cidr_prefix_too_broad"));
+        }
+    }
+    if !domain::host_sec::is_safe_public_ban_ip(parsed_ip) {
+        return Err(ApiError::BadRequest("protected_or_cloudflare_ip"));
     }
     let reason = req.reason.trim();
     let id = db::security::ban_ip(&st.pool, ip, reason, "manual", None)

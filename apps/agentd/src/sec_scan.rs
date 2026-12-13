@@ -21,6 +21,12 @@ pub struct SuspiciousIp {
     pub sample_uri: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SshAttacker {
+    pub ip: String,
+    pub failed_attempts: u32,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct HostSecuritySignals {
     pub ufw_active: bool,
@@ -30,6 +36,7 @@ pub struct HostSecuritySignals {
     pub world_writable_paths: Vec<String>,
     pub open_listening_ports: Vec<String>,
     pub ssh_password_auth_enabled: bool,
+    pub top_ssh_attackers: Vec<SshAttacker>,
 }
 
 /// Sanitasi path URI dari log Nginx: potong query string (`?...`) agar token/secret tidak bocor,
@@ -47,7 +54,7 @@ pub fn sanitize_uri_path(raw: &str) -> String {
 pub fn parse_nginx_suspicious_hit(line: &str) -> Option<(String, u16, String)> {
     let ip_str = line.split_whitespace().next()?.trim();
     let ip: IpAddr = ip_str.parse().ok()?;
-    if ip.is_loopback() {
+    if !domain::host_sec::is_safe_public_ban_ip(ip) {
         return None;
     }
     let first_quote = line.find('"')?;
@@ -85,17 +92,32 @@ fn collect_nginx_suspicious_ips() -> Vec<SuspiciousIp> {
         log_files.push(main_log.to_path_buf());
     }
     let site_logs_root = Path::new("/var/lib/cpanelrust/agent/logs");
-    if let Ok(entries) = fs::read_dir(site_logs_root) {
-        for entry in entries.flatten().take(12) {
-            let p = entry.path().join("access.log");
-            if p.is_file() {
-                log_files.push(p);
+    if let Ok(tenants) = fs::read_dir(site_logs_root) {
+        for tenant_entry in tenants.flatten().take(20) {
+            let t_path = tenant_entry.path();
+            let direct = t_path.join("access.log");
+            if direct.is_file() {
+                log_files.push(direct);
+            }
+            if t_path.is_dir() {
+                if let Ok(domains) = fs::read_dir(&t_path) {
+                    for dom_entry in domains.flatten().take(20) {
+                        let d_path = dom_entry.path();
+                        for fname in ["nginx-access.log", "access.log"] {
+                            let cand = d_path.join(fname);
+                            if cand.is_file() {
+                                log_files.push(cand);
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     let mut agg: HashMap<String, (u32, u32, u32, String)> = HashMap::new();
-    for lf in log_files.into_iter().take(12) {
+    for lf in log_files.into_iter().take(20) {
         let Some(tail) = read_tail_string(&lf, 192 * 1024) else {
             continue;
         };
@@ -245,7 +267,30 @@ fn check_ufw_active() -> bool {
         .unwrap_or(false)
 }
 
-fn count_ssh_failed_24h() -> u32 {
+/// Ekstrak IP publik penyerang dari 1 baris log auth SSH (`journalctl -u ssh`).
+pub fn parse_ssh_failure_ip(line: &str) -> Option<String> {
+    if !(line.contains("Failed password")
+        || line.contains("Invalid user")
+        || line.contains("Connection closed by authenticating user")
+        || line.contains("Disconnected from invalid user"))
+    {
+        return None;
+    }
+    let idx = line.find(" from ")?;
+    let rest = &line[idx + 6..];
+    let raw_tok = rest
+        .split_whitespace()
+        .next()?
+        .trim_matches(|c: char| matches!(c, ',' | ';' | ':' | '[' | ']'));
+    let ip: IpAddr = raw_tok.parse().ok()?;
+    if domain::host_sec::is_safe_public_ban_ip(ip) {
+        Some(ip.to_string())
+    } else {
+        None
+    }
+}
+
+fn collect_ssh_failures_24h() -> (u32, Vec<SshAttacker>) {
     let Ok(out) = Command::new("journalctl")
         .args([
             "-u",
@@ -256,16 +301,44 @@ fn count_ssh_failed_24h() -> u32 {
             "-24h",
             "--no-pager",
             "-n",
-            "1000",
+            "1500",
         ])
         .output()
     else {
-        return 0;
+        return (0, Vec::new());
     };
     let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .filter(|l| l.contains("Failed password") || l.contains("Invalid user"))
-        .count() as u32
+    let mut total = 0u32;
+    let mut per_ip: HashMap<String, u32> = HashMap::new();
+    for line in text.lines() {
+        if line.contains("Failed password")
+            || line.contains("Invalid user")
+            || line.contains("Connection closed by authenticating user")
+            || line.contains("Disconnected from invalid user")
+        {
+            total = total.saturating_add(1);
+            if let Some(ip) = parse_ssh_failure_ip(line) {
+                let entry = per_ip.entry(ip).or_insert(0);
+                *entry = entry.saturating_add(1);
+            }
+        }
+    }
+    let mut attackers: Vec<SshAttacker> = per_ip
+        .into_iter()
+        .filter_map(|(ip, failed_attempts)| {
+            if failed_attempts >= 5 {
+                Some(SshAttacker {
+                    ip,
+                    failed_attempts,
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    attackers.sort_by_key(|a| std::cmp::Reverse(a.failed_attempts));
+    attackers.truncate(8);
+    (total, attackers)
 }
 
 fn check_ssh_password_auth() -> bool {
@@ -335,6 +408,7 @@ pub fn collect_signals(dry_run: bool) -> HostSecuritySignals {
             world_writable_paths: Vec::new(),
             open_listening_ports: vec!["tcp:0.0.0.0:22".into(), "tcp:0.0.0.0:443".into()],
             ssh_password_auth_enabled: false,
+            top_ssh_attackers: Vec::new(),
         };
     }
 
@@ -345,15 +419,17 @@ pub fn collect_signals(dry_run: bool) -> HostSecuritySignals {
         &mut suspicious_files,
         &mut world_writable_paths,
     );
+    let (ssh_failed_24h, top_ssh_attackers) = collect_ssh_failures_24h();
 
     HostSecuritySignals {
         ufw_active: check_ufw_active(),
-        ssh_failed_24h: count_ssh_failed_24h(),
+        ssh_failed_24h,
         top_suspicious_ips: collect_nginx_suspicious_ips(),
         suspicious_files,
         world_writable_paths,
         open_listening_ports: collect_external_listening_ports(),
         ssh_password_auth_enabled: check_ssh_password_auth(),
+        top_ssh_attackers,
     }
 }
 
@@ -371,6 +447,17 @@ mod tests {
 
         let loopback = r#"127.0.0.1 - - [12/Dec/2026:10:15:02 +0700] "GET /healthz HTTP/1.1" 404 12 "-" "curl""#;
         assert!(parse_nginx_suspicious_hit(loopback).is_none());
+
+        let cf_edge = r#"172.70.208.52 - - [13/Dec/2026:07:37:11 +0700] "POST /api/v1/security/ai-audit/runs HTTP/2.0" 500 26 "-" "Chrome""#;
+        assert!(parse_nginx_suspicious_hit(cf_edge).is_none());
+    }
+
+    #[test]
+    fn parses_ssh_brute_force_attacker_ip_safely() {
+        let line = "Dec 13 01:12:04 cpanelrust sshd[1234]: Invalid user admin from 92.118.39.77 port 54120";
+        assert_eq!(parse_ssh_failure_ip(line).as_deref(), Some("92.118.39.77"));
+        let priv_line = "Dec 13 01:12:04 cpanelrust sshd[1234]: Failed password for root from 127.0.0.1 port 54120";
+        assert!(parse_ssh_failure_ip(priv_line).is_none());
     }
 
     #[test]

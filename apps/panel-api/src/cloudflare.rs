@@ -42,6 +42,9 @@ async fn cf_request(
     if !path.starts_with('/') || path.contains("..") || path.contains(char::is_whitespace) {
         return Err("invalid_cf_path".into());
     }
+    if domain::host_sec::validate_api_token_charset(token).is_err() {
+        return Err("invalid_api_token".into());
+    }
     let method = method.to_string();
     let url = format!("{CF_API_BASE}{path}");
     let token = token.to_string();
@@ -196,9 +199,8 @@ pub async fn update_config(
         .filter(|v| !v.is_empty())
     {
         Some(tok) => {
-            if tok.len() < 20 || tok.len() > 256 || tok.chars().any(char::is_whitespace) {
-                return Err(ApiError::BadRequest("invalid_api_token"));
-            }
+            domain::host_sec::validate_api_token_charset(tok)
+                .map_err(|_| ApiError::BadRequest("invalid_api_token"))?;
             let sealed = db::crypto::seal(
                 &st.key,
                 tok.as_bytes(),

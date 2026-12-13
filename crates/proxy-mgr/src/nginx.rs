@@ -797,6 +797,15 @@ server {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    ser
     location ~ /\\.(?!well-known) {{\n\
         deny all;\n\
     }}\n\n\
+    location ~ ^/api/v1/databases/[^/]+/import-dump$ {{\n\
+        client_max_body_size 64m;\n\
+        proxy_pass http://127.0.0.1:8080;\n\
+        proxy_set_header Host $host;\n\
+        proxy_set_header X-Real-IP $remote_addr;\n\
+        proxy_set_header X-Forwarded-Proto https;\n\
+        proxy_request_buffering off;\n\
+        proxy_read_timeout 240s;\n\
+    }}\n\n\
     location /api/ {{\n\
         proxy_pass http://127.0.0.1:8080;\n\
         proxy_set_header Host $host;\n\

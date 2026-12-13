@@ -46,6 +46,16 @@ export interface TenantItem {
   created_at: string;
 }
 
+export interface DbImportDumpResult {
+  ok: boolean;
+  uploaded_bytes: number;
+  sql_bytes: number;
+  compressed: boolean;
+  clean_applied: boolean;
+  duration_ms: number;
+  message: string;
+}
+
 export interface SiteItem {
   id: string;
   tenant_id: string;
@@ -526,6 +536,49 @@ export const api = {
     request<{ ok: boolean; bytes: number; message?: string }>(`/api/v1/databases/${id}/import`, {
       method: "POST",
       body: JSON.stringify({ sql }),
+    }),
+  databaseImportDump: (
+    id: string,
+    file: File,
+    opts: { clean: boolean },
+    onProgress?: (pct: number) => void,
+  ): Promise<DbImportDumpResult> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const q = opts.clean ? "?clean=true" : "?clean=false";
+      xhr.open("POST", `/api/v1/databases/${id}/import-dump${q}`);
+      xhr.withCredentials = true;
+      if (csrfToken) xhr.setRequestHeader("x-csrf-token", csrfToken);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.setRequestHeader(
+        "X-Dump-Filename",
+        file.name.replace(/[^\w.-]/g, "_").slice(0, 120) || "dump.sql",
+      );
+      xhr.upload.onprogress = (ev) => {
+        if (onProgress && ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(100, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        let data: Record<string, unknown> = {};
+        try {
+          data = JSON.parse(xhr.responseText || "{}") as Record<string, unknown>;
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data as unknown as DbImportDumpResult);
+        } else {
+          const msg =
+            typeof data.error === "string" && data.error.trim()
+              ? data.error
+              : `http_${xhr.status}`;
+          reject(new Error(msg));
+        }
+      };
+      xhr.onerror = () => reject(new Error("Koneksi terputus saat mengunggah file dump."));
+      xhr.onabort = () => reject(new Error("Unggahan file dump dibatalkan."));
+      xhr.send(file);
     }),
   databaseInspect: (id: string) =>
     request<{

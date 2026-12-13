@@ -578,6 +578,23 @@ message ImportDatabaseResponse {
   string message = 3;
 }
 
+message ImportDatabaseDumpRequest {
+  RequestEnvelope envelope = 1;
+  string engine = 2;
+  string db_name = 3;
+  string db_user = 4;
+  string db_password = 5;
+  string staged_path = 6;
+  bool clean_before_import = 7;
+}
+
+message ImportDatabaseDumpResponse {
+  AgentResultCode code = 1;
+  uint64 sql_bytes_imported = 2;
+  bool compressed = 3;
+  string message = 4;
+}
+
 message ChangeDatabasePasswordRequest {
   RequestEnvelope envelope = 1;
   string engine = 2;
@@ -775,6 +792,7 @@ service AgentService {
   rpc OptimizeDatabase(OptimizeDatabaseRequest) returns (OptimizeDatabaseResponse);
   rpc ExportDatabase(ExportDatabaseRequest) returns (ExportDatabaseResponse);
   rpc ImportDatabase(ImportDatabaseRequest) returns (ImportDatabaseResponse);
+  rpc ImportDatabaseDump(ImportDatabaseDumpRequest) returns (ImportDatabaseDumpResponse);
   rpc ChangeDatabasePassword(ChangeDatabasePasswordRequest) returns (ChangeDatabasePasswordResponse);
   rpc QueryDatabase(QueryDatabaseRequest) returns (QueryDatabaseResponse);
   rpc SyncWafAndIps(SyncWafAndIpsRequest) returns (SyncWafAndIpsResponse);

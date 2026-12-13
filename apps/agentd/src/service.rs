@@ -15,7 +15,8 @@ use proto::v1::{
     FileWriteRequest, FileWriteResponse, GetAgentInfoRequest, GetAgentInfoResponse,
     GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest, GetSiteLogsResponse,
     GetSiteVhostRequest, GetSiteVhostResponse, ImportCustomCertificateRequest,
-    ImportDatabaseRequest, ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
+    ImportDatabaseDumpRequest, ImportDatabaseDumpResponse, ImportDatabaseRequest,
+    ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
     InstallPhpVersionRequest, InstallPhpVersionResponse, InstallSiteAppRequest,
     InstallSiteAppResponse, IssueCertificateRequest, IssueCertificateResponse,
     ListContainersRequest, ListContainersResponse, ListPhpVersionsRequest, ListPhpVersionsResponse,
@@ -1194,6 +1195,50 @@ impl AgentService for AgentRpcService {
         Ok(Response::new(ImportDatabaseResponse {
             code: AgentResultCode::Succeeded as i32,
             bytes_imported,
+            message,
+        }))
+    }
+
+    async fn import_database_dump(
+        &self,
+        req: Request<ImportDatabaseDumpRequest>,
+    ) -> Result<Response<ImportDatabaseDumpResponse>, Status> {
+        let uid = Self::peer_uid(&req);
+        let r = req.get_ref();
+        self.gateway
+            .verify(uid, r.envelope.as_ref())
+            .map_err(|e| *e)?;
+        let engine = crate::dbprov::Engine::parse(&r.engine).map_err(Status::invalid_argument)?;
+        let db_name = r.db_name.clone();
+        let db_user = r.db_user.clone();
+        let db_password = r.db_password.clone();
+        let staged_path = r.staged_path.clone();
+        let clean_before_import = r.clean_before_import;
+        let dry_run = self.dry_run;
+        let stage_root = if dry_run {
+            self.config_base.join("tmp-imports")
+        } else {
+            PathBuf::from(crate::dbprov::IMPORT_STAGE_DIR)
+        };
+        let (sql_bytes_imported, compressed, message) = tokio::task::spawn_blocking(move || {
+            crate::dbprov::import_database_dump(
+                engine,
+                &db_name,
+                &db_user,
+                &db_password,
+                &staged_path,
+                &stage_root,
+                clean_before_import,
+                dry_run,
+            )
+        })
+        .await
+        .map_err(|e| Status::internal(format!("join error: {e}")))?
+        .map_err(Status::invalid_argument)?;
+        Ok(Response::new(ImportDatabaseDumpResponse {
+            code: AgentResultCode::Succeeded as i32,
+            sql_bytes_imported,
+            compressed,
             message,
         }))
     }

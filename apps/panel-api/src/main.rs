@@ -6,6 +6,7 @@ mod auth;
 mod backup_sync;
 mod cloudflare;
 mod config;
+mod db_dump;
 mod docker;
 mod error;
 mod file_mgr;
@@ -358,12 +359,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/tokens/{id}",
             axum::routing::delete(alerts::revoke_api_token),
-        );
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(1024 * 1024));
+
+    let upload_api = Router::new()
+        .route(
+            "/databases/{id}/import-dump",
+            post(db_dump::import_database_dump),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(
+            db_dump::MAX_DUMP_UPLOAD_BYTES as usize,
+        ))
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(
+            db_dump::MAX_DUMP_UPLOAD_BYTES as usize,
+        ));
 
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .nest("/api/v1", api)
+        .nest("/api/v1", api.merge(upload_api))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::origin_guard,
@@ -380,7 +395,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         ))
-        .layer(tower_http::limit::RequestBodyLimitLayer::new(1024 * 1024))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             ratelimit::security_headers,

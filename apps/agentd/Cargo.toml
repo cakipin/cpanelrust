@@ -16,6 +16,7 @@ proxy-mgr = { path = "../../crates/proxy-mgr" }
 docker-engine = { path = "../../crates/docker-engine" }
 backup-engine = { path = "../../crates/backup-engine" }
 templates = { path = "../../crates/templates" }
+flate2 = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 tonic = "0.12"

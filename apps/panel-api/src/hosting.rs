@@ -33,7 +33,7 @@ pub struct DbQuery {
     site_id: Option<Uuid>,
 }
 
-async fn load_authorized_database(
+pub(crate) async fn load_authorized_database(
     pool: &db::PgPool,
     s: &AuthSession,
     db_id: Uuid,
@@ -250,7 +250,7 @@ pub struct ImportDatabaseReq {
     sql: String,
 }
 
-async fn load_database_password(
+pub(crate) async fn load_database_password(
     st: &AppState,
     target: &db::hosting::DbResourceRow,
 ) -> Result<String, ApiError> {

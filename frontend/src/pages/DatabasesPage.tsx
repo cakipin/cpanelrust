@@ -14,8 +14,9 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type DbResourceItem, type TenantItem } from "../api";
+import { DatabaseDumpTab } from "../components/DatabaseDumpTab";
 import { PasswordInput } from "../components/PasswordInput";
 import {
   ConfirmModal,
@@ -116,7 +117,6 @@ export function DatabasesPage({
   } | null>(null);
   const [optimizing, setOptimizing] = useState(false);
   const [optimizeMsg, setOptimizeMsg] = useState("");
-  const [importSql, setImportSql] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [sqlText, setSqlText] = useState("");
   const [queryRunning, setQueryRunning] = useState(false);
@@ -181,7 +181,6 @@ export function DatabasesPage({
     setManageTarget(db);
     setManageTab(tab);
     setOptimizeMsg("");
-    setImportSql("");
     setNewPassword("");
     setTableSearch("");
     setTablePage(1);
@@ -294,33 +293,6 @@ export function DatabasesPage({
     } finally {
       setOptimizing(false);
     }
-  }
-
-  async function handleImportSql(e: FormEvent) {
-    e.preventDefault();
-    if (!manageTarget || !importSql.trim()) return;
-    setSubmitting(true);
-    try {
-      const res = await api.databaseImport(manageTarget.id, importSql);
-      onToast("success", res.message || `Import SQL ke ${manageTarget.db_name} berhasil (${res.bytes} B).`);
-      setImportSql("");
-      await loadInspect(manageTarget);
-    } catch (err) {
-      onToast("error", err instanceof Error ? err.message : "Gagal import SQL");
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleSqlFileChange(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      onToast("error", "Ukuran file SQL maksimal 2 MB.");
-      return;
-    }
-    setImportSql(await file.text());
   }
 
   async function handleChangePassword(e: FormEvent) {
@@ -721,57 +693,11 @@ export function DatabasesPage({
         )}
 
         {manageTab === "sql" && (
-          <div className="grid grid-cols-1 gap-4">
-            <div
-              className="rounded-xl border p-5 flex flex-wrap items-center justify-between gap-3"
-              style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
-            >
-              <div>
-                <h3 className="text-sm font-semibold">Export SQL Dump Riil</h3>
-                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                  Mengunduh dump skema &amp; data langsung dari {manageTarget.engine === "mariadb" ? "mysqldump" : "pg_dump"}.
-                </p>
-              </div>
-              <a
-                href={api.databaseExportUrl(manageTarget.id)}
-                className="min-h-10 px-4 rounded-lg inline-flex items-center gap-2 text-xs font-medium"
-                style={{ background: "var(--accent-primary)", color: "var(--bg-surface)" }}
-              >
-                <Download className="w-4 h-4" /> Download {manageTarget.db_name}.sql
-              </a>
-            </div>
-
-            <form
-              onSubmit={(e) => void handleImportSql(e)}
-              className="rounded-xl border p-5 space-y-3"
-              style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold">Import Script SQL (≤ 2 MB)</h3>
-                <input type="file" accept=".sql,.txt" onChange={(e) => void handleSqlFileChange(e)} className="text-xs" />
-              </div>
-              <textarea
-                rows={8}
-                required
-                placeholder="-- Tempel query SQL atau pilih file .sql di atas..."
-                value={importSql}
-                onChange={(e) => setImportSql(e.target.value)}
-                className="w-full p-3 rounded-lg border font-mono text-xs"
-                style={{ background: "var(--bg-canvas)", borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
-              />
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={submitting || !importSql.trim()}
-                  className="min-h-10 px-5 rounded-lg inline-flex items-center gap-2 text-xs font-medium cursor-pointer disabled:opacity-50"
-                  style={{ background: "var(--accent-primary)", color: "var(--bg-surface)" }}
-                >
-                  <Upload className="w-4 h-4" />
-                  {submitting ? "Mengimpor SQL..." : "Jalankan Import SQL"}
-                </button>
-              </div>
-            </form>
-          </div>
+          <DatabaseDumpTab
+            target={manageTarget}
+            onToast={onToast}
+            onImported={() => loadInspect(manageTarget)}
+          />
         )}
 
         {manageTab === "credentials" && (

@@ -1,10 +1,17 @@
 //! Provisioning database nyata (MariaDB/PostgreSQL). Tanpa shell: SQL dikirim via stdin,
 //! identifier divalidasi ketat, password tidak pernah masuk argv/log.
+use flate2::read::GzDecoder;
 use std::{
-    io::Write,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Instant,
 };
+
+pub const IMPORT_STAGE_DIR: &str = "/var/lib/cpanelrust/tmp-imports";
+pub const MAX_DUMP_UPLOAD_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_DUMP_SQL_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
@@ -291,6 +298,8 @@ pub fn export_database(engine: Engine, db: &str, dry_run: bool) -> Result<String
                 "pg_dump",
                 "--no-owner",
                 "--no-privileges",
+                "--clean",
+                "--if-exists",
                 db,
             ])
             .output()
@@ -305,19 +314,84 @@ pub fn export_database(engine: Engine, db: &str, dry_run: bool) -> Result<String
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Blokir seluruh meta-command backslash `psql` (`\!`, `\c`, `\i`, `\o`, `\copy`, `\gexec`, dll.)
-/// agar klien `psql` tidak pernah mengeksekusi perintah shell atau berpindah database.
-pub fn reject_psql_meta_commands(sql: &str) -> Result<(), String> {
-    if sql.contains("\\!") {
-        return Err("meta-command shell psql (\\!) dilarang".into());
-    }
-    for line in sql.lines() {
-        let t = line.trim_start();
-        if t.starts_with('\\') {
+/// Header aman bawaan `pg_dump` PostgreSQL 17/18 (`\restrict <key>` / `\unrestrict <key>`).
+fn is_pg18_restrict_header(trimmed: &str) -> bool {
+    let key = if let Some(rest) = trimmed.strip_prefix("\\restrict ") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("\\unrestrict ") {
+        rest
+    } else {
+        return false;
+    };
+    (1..=128).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn starts_copy_from_stdin(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("copy ") && lower.ends_with(" from stdin;")
+}
+
+/// Validator stateful per baris untuk dump `psql`:
+/// - Mengizinkan `\.` HANYA sebagai penutup blok `COPY ... FROM stdin;`.
+/// - Menyaring header aman PG 17/18 (`\restrict` / `\unrestrict`).
+/// - Memblokir mutlak seluruh meta-command backslash lain (`\!`, `\c`, `\i`, `\o`, `\copy`, `\gexec`, dll.) & byte NUL.
+#[derive(Default)]
+pub struct PsqlStreamValidator {
+    in_copy_stdin: bool,
+}
+
+impl PsqlStreamValidator {
+    /// Kembalikan `Ok(true)` jika baris aman diteruskan ke `psql`, `Ok(false)` jika baris header aman harus dilewati.
+    pub fn check_line(&mut self, line: &str) -> Result<bool, String> {
+        if line.contains('\0') {
+            return Err("null byte dilarang di dalam SQL dump".into());
+        }
+        let trimmed = line.trim();
+        if self.in_copy_stdin {
+            if trimmed == "\\." {
+                self.in_copy_stdin = false;
+            }
+            return Ok(true);
+        }
+        let ltrim = line.trim_start();
+        if is_pg18_restrict_header(trimmed) {
+            return Ok(false);
+        }
+        if ltrim.starts_with('\\') {
             return Err("meta-command backslash psql dilarang demi keamanan".into());
         }
+        if line.contains("\\!") {
+            return Err("meta-command shell psql (\\!) dilarang".into());
+        }
+        if starts_copy_from_stdin(trimmed) {
+            self.in_copy_stdin = true;
+        }
+        Ok(true)
+    }
+}
+
+/// Blokir seluruh meta-command backslash `psql` berbahaya (`\!`, `\c`, `\i`, `\o`, `\copy`, `\gexec`, dll.)
+/// sambil tetap mengizinkan format resmi `pg_dump` (`COPY ... FROM stdin;` + `\.` & `\restrict`/`\unrestrict`).
+pub fn reject_psql_meta_commands(sql: &str) -> Result<(), String> {
+    let mut v = PsqlStreamValidator::default();
+    for line in sql.lines() {
+        let _ = v.check_line(line)?;
     }
     Ok(())
+}
+
+fn sanitize_psql_script(sql: &str) -> Result<String, String> {
+    let mut v = PsqlStreamValidator::default();
+    let mut out = String::with_capacity(sql.len());
+    for line in sql.split_inclusive('\n') {
+        if v.check_line(line)? {
+            out.push_str(line);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(target_os = "linux")]
@@ -347,9 +421,14 @@ pub fn import_database(
     if bytes == 0 || bytes > 2 * 1024 * 1024 {
         return Err("ukuran script SQL harus antara 1 B hingga 2 MB".into());
     }
-    if engine == Engine::Postgresql {
-        reject_psql_meta_commands(sql_script)?;
-    }
+    let effective_sql = if engine == Engine::Postgresql {
+        sanitize_psql_script(sql_script)?
+    } else {
+        if sql_script.contains('\0') {
+            return Err("null byte dilarang di dalam SQL".into());
+        }
+        sql_script.to_string()
+    };
     if dry_run {
         return Ok((bytes, format!("dry-run: {bytes} B SQL diimpor ke {db}")));
     }
@@ -391,13 +470,335 @@ pub fn import_database(
         .stdin
         .take()
         .ok_or("stdin tidak tersedia")?
-        .write_all(sql_script.as_bytes())
+        .write_all(effective_sql.as_bytes())
         .map_err(|e| e.to_string())?;
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     Ok((bytes, format!("Import SQL ke {db} berhasil ({bytes} B).")))
+}
+
+struct StageFileGuard(PathBuf);
+
+impl Drop for StageFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn clean_database_tables(
+    engine: Engine,
+    db: &str,
+    db_user: &str,
+    db_password: &str,
+) -> Result<(), String> {
+    match engine {
+        Engine::Postgresql => {
+            let mut c = Command::new("psql");
+            c.args([
+                "-X",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                db_user,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-d",
+                db,
+                "-c",
+                "DROP SCHEMA public CASCADE; CREATE SCHEMA public;",
+            ])
+            .env("PGPASSWORD", db_password);
+            drop_to_nobody(&mut c);
+            let out = c
+                .output()
+                .map_err(|e| format!("gagal membersihkan schema PostgreSQL: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "gagal clean schema PostgreSQL: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            Ok(())
+        }
+        Engine::Mariadb => {
+            let list_sql = format!(
+                "SELECT TABLE_TYPE, TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{db}';"
+            );
+            let mut q = Command::new("mariadb");
+            q.args([
+                "--no-defaults",
+                "-h",
+                "127.0.0.1",
+                "-u",
+                db_user,
+                "--batch",
+                "--skip-column-names",
+                db,
+                "-e",
+                &list_sql,
+            ])
+            .env("MYSQL_PWD", db_password);
+            drop_to_nobody(&mut q);
+            let out = q
+                .output()
+                .map_err(|e| format!("gagal membaca daftar tabel MariaDB: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "gagal membaca daftar tabel MariaDB: {}",
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            let mut drop_sql = String::from("SET FOREIGN_KEY_CHECKS = 0;\n");
+            let mut count = 0usize;
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                let mut parts = line.splitn(2, '\t');
+                let ttype = parts.next().unwrap_or("").trim();
+                let name = parts.next().unwrap_or("").trim();
+                if name.is_empty() || name.contains('\0') {
+                    continue;
+                }
+                let escaped = name.replace('`', "``");
+                if ttype.eq_ignore_ascii_case("VIEW") {
+                    drop_sql.push_str(&format!("DROP VIEW IF EXISTS `{escaped}`;\n"));
+                } else {
+                    drop_sql.push_str(&format!("DROP TABLE IF EXISTS `{escaped}`;\n"));
+                }
+                count += 1;
+            }
+            drop_sql.push_str("SET FOREIGN_KEY_CHECKS = 1;\n");
+            if count == 0 {
+                return Ok(());
+            }
+            let mut c = Command::new("mariadb");
+            c.args(["--no-defaults", "-h", "127.0.0.1", "-u", db_user, db])
+                .env("MYSQL_PWD", db_password);
+            drop_to_nobody(&mut c);
+            let mut child = c
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("gagal membersihkan tabel MariaDB: {e}"))?;
+            child
+                .stdin
+                .take()
+                .ok_or("stdin tidak tersedia")?
+                .write_all(drop_sql.as_bytes())
+                .map_err(|e| e.to_string())?;
+            let res = child.wait_with_output().map_err(|e| e.to_string())?;
+            if !res.status.success() {
+                return Err(format!(
+                    "gagal clean tabel MariaDB: {}",
+                    String::from_utf8_lossy(&res.stderr).trim()
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Import SQL dump streaming dari file staging (`.sql` atau `.sql.gz`) hingga 50 MB upload / 128 MB SQL.
+/// File staging selalu dihapus otomatis (RAII guard) setelah selesai atau gagal.
+#[allow(clippy::too_many_arguments)]
+pub fn import_database_dump(
+    engine: Engine,
+    db: &str,
+    db_user: &str,
+    db_password: &str,
+    staged_path: &str,
+    stage_root: &Path,
+    clean_before_import: bool,
+    dry_run: bool,
+) -> Result<(u64, bool, String), String> {
+    if !valid_ident(db) || !valid_ident(db_user) {
+        return Err("identifier database/user tidak valid".into());
+    }
+    if !valid_password(db_password) {
+        return Err("kredensial database tidak valid".into());
+    }
+    let raw_path = Path::new(staged_path);
+    let sym_meta = fs::symlink_metadata(raw_path)
+        .map_err(|_| "file staging dump tidak ditemukan".to_string())?;
+    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
+        return Err("file staging harus berupa file reguler (bukan symlink)".into());
+    }
+    let canon_root =
+        fs::canonicalize(stage_root).map_err(|_| "direktori staging tidak valid".to_string())?;
+    let canon_file =
+        fs::canonicalize(raw_path).map_err(|_| "path staging tidak valid".to_string())?;
+    if !canon_file.starts_with(&canon_root) || canon_file == canon_root {
+        return Err("path staging berada di luar direktori yang diizinkan".into());
+    }
+    let _cleanup = StageFileGuard(canon_file.clone());
+
+    let file_len = sym_meta.len();
+    if file_len == 0 || file_len > MAX_DUMP_UPLOAD_BYTES {
+        return Err("ukuran file dump harus antara 1 B hingga 50 MB".into());
+    }
+
+    let mut magic = [0u8; 2];
+    {
+        let mut f = File::open(&canon_file).map_err(|e| format!("gagal membuka dump: {e}"))?;
+        let n = f
+            .read(&mut magic)
+            .map_err(|e| format!("gagal membaca header dump: {e}"))?;
+        if n == 0 {
+            return Err("file dump kosong".into());
+        }
+    }
+    let is_gzip = magic == [0x1f, 0x8b];
+    let file = File::open(&canon_file).map_err(|e| format!("gagal membuka dump: {e}"))?;
+    let mut reader: Box<dyn BufRead> = if is_gzip {
+        Box::new(BufReader::with_capacity(64 * 1024, GzDecoder::new(file)))
+    } else {
+        Box::new(BufReader::with_capacity(64 * 1024, file))
+    };
+
+    let mut validator = PsqlStreamValidator::default();
+    let mut sql_bytes: u64 = 0;
+    let mut buf = Vec::with_capacity(8192);
+
+    if dry_run {
+        loop {
+            buf.clear();
+            let n = reader
+                .read_until(b'\n', &mut buf)
+                .map_err(|e| format!("gagal membaca/dekompresi dump: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            sql_bytes = sql_bytes.saturating_add(n as u64);
+            if sql_bytes > MAX_DUMP_SQL_BYTES {
+                return Err(
+                    "ukuran SQL hasil dekompresi melebihi batas 128 MB (gzip bomb guard)".into(),
+                );
+            }
+            if buf.contains(&0) {
+                return Err("null byte dilarang di dalam SQL dump".into());
+            }
+            if engine == Engine::Postgresql {
+                let line = String::from_utf8_lossy(&buf);
+                let _ = validator.check_line(&line)?;
+            }
+        }
+        if sql_bytes == 0 {
+            return Err("isi SQL dump kosong".into());
+        }
+        return Ok((
+            sql_bytes,
+            is_gzip,
+            format!("dry-run: {sql_bytes} B SQL dump valid untuk {db}"),
+        ));
+    }
+
+    if clean_before_import {
+        clean_database_tables(engine, db, db_user, db_password)?;
+    }
+
+    let mut cmd = match engine {
+        Engine::Mariadb => {
+            let mut c = Command::new("mariadb");
+            c.args(["--no-defaults", "-h", "127.0.0.1", "-u", db_user, db])
+                .env("MYSQL_PWD", db_password);
+            drop_to_nobody(&mut c);
+            c
+        }
+        Engine::Postgresql => {
+            let mut c = Command::new("psql");
+            c.args([
+                "-X",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                db_user,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-d",
+                db,
+                "-f",
+                "-",
+            ])
+            .env("PGPASSWORD", db_password);
+            drop_to_nobody(&mut c);
+            c
+        }
+    };
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("gagal menjalankan import dump DB: {e}"))?;
+
+    let stream_res: Result<(), String> = (|| {
+        let mut stdin = child.stdin.take().ok_or("stdin tidak tersedia")?;
+        loop {
+            buf.clear();
+            let n = reader
+                .read_until(b'\n', &mut buf)
+                .map_err(|e| format!("gagal membaca/dekompresi dump: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            sql_bytes = sql_bytes.saturating_add(n as u64);
+            if sql_bytes > MAX_DUMP_SQL_BYTES {
+                return Err(
+                    "ukuran SQL hasil dekompresi melebihi batas 128 MB (gzip bomb guard)".into(),
+                );
+            }
+            if buf.contains(&0) {
+                return Err("null byte dilarang di dalam SQL dump".into());
+            }
+            if engine == Engine::Postgresql {
+                let line = String::from_utf8_lossy(&buf);
+                if !validator.check_line(&line)? {
+                    continue;
+                }
+            }
+            if let Err(e) = stdin.write_all(&buf) {
+                // Jika psql/mariadb berhenti lebih awal karena SQL error, lanjut baca stderr
+                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                    break;
+                }
+                return Err(format!("gagal mengirim SQL ke proses DB: {e}"));
+            }
+        }
+        stdin
+            .flush()
+            .map_err(|e| format!("gagal flush stream SQL: {e}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = stream_res {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+    }
+
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("gagal menunggu proses import DB: {e}"))?;
+    if !out.status.success() {
+        let stderr_raw = String::from_utf8_lossy(&out.stderr);
+        let msg = stderr_raw.trim();
+        let snippet: String = msg.chars().take(500).collect();
+        return Err(if snippet.is_empty() {
+            "import SQL gagal dengan exit code non-zero".into()
+        } else {
+            snippet
+        });
+    }
+    if sql_bytes == 0 {
+        return Err("isi SQL dump kosong".into());
+    }
+    let fmt_note = if is_gzip { ", gzip" } else { "" };
+    Ok((
+        sql_bytes,
+        is_gzip,
+        format!("Import SQL dump ke {db} berhasil ({sql_bytes} B SQL{fmt_note})."),
+    ))
 }
 
 pub fn change_password_sql(
@@ -661,6 +1062,97 @@ mod tests {
             true
         )
         .is_ok());
+    }
+
+    #[test]
+    fn pg18_dump_with_restrict_and_copy_stdin_is_accepted_while_shell_meta_rejected() {
+        let valid_pg18 = "\\restrict 9aB3kL0xYz\n\
+            SET statement_timeout = 0;\n\
+            CREATE TABLE public.users (id int, name text);\n\
+            COPY public.users (id, name) FROM stdin;\n\
+            1\talice\n\
+            2\t\\\\hello\n\
+            \\.\n\
+            \\unrestrict 9aB3kL0xYz\n";
+        assert!(reject_psql_meta_commands(valid_pg18).is_ok());
+        let cleaned = sanitize_psql_script(valid_pg18).unwrap();
+        assert!(!cleaned.contains("\\restrict"));
+        assert!(!cleaned.contains("\\unrestrict"));
+        assert!(cleaned.contains("COPY public.users (id, name) FROM stdin;"));
+        assert!(cleaned.contains("\\.\n"));
+
+        // Meta-command berbahaya & \. di luar COPY harus tetap ditolak
+        assert!(reject_psql_meta_commands("\\restrict abc; \\! id").is_err());
+        assert!(reject_psql_meta_commands("\\i /etc/passwd").is_err());
+        assert!(reject_psql_meta_commands("\\copy users FROM '/etc/passwd'").is_err());
+        assert!(reject_psql_meta_commands("\\.\nSELECT 1;").is_err());
+        assert!(reject_psql_meta_commands("SELECT 1;\n\\gexec").is_err());
+    }
+
+    #[test]
+    fn import_database_dump_handles_plain_and_gzip_and_cleans_staged_file() {
+        use flate2::{write::GzEncoder, Compression};
+        let dir =
+            std::env::temp_dir().join(format!("cpanelrust-dbdump-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let sql = "\\restrict Abc123\nCREATE TABLE t1 (id int);\nCOPY t1 (id) FROM stdin;\n1\n\\.\n\\unrestrict Abc123\n";
+        let plain_path = dir.join("plain.sql");
+        fs::write(&plain_path, sql).unwrap();
+        let (bytes, gz, _) = import_database_dump(
+            Engine::Postgresql,
+            "app_db",
+            "u_app",
+            "Passw0rd-Valid-1234",
+            plain_path.to_str().unwrap(),
+            &dir,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(!gz);
+        assert_eq!(bytes, sql.len() as u64);
+        assert!(!plain_path.exists(), "staged plain file must be deleted");
+
+        let gz_path = dir.join("dump.sql.gz");
+        {
+            let f = File::create(&gz_path).unwrap();
+            let mut enc = GzEncoder::new(f, Compression::default());
+            enc.write_all(sql.as_bytes()).unwrap();
+            enc.finish().unwrap();
+        }
+        let (bytes_gz, is_gz, _) = import_database_dump(
+            Engine::Postgresql,
+            "app_db",
+            "u_app",
+            "Passw0rd-Valid-1234",
+            gz_path.to_str().unwrap(),
+            &dir,
+            false,
+            true,
+        )
+        .unwrap();
+        assert!(is_gz);
+        assert_eq!(bytes_gz, sql.len() as u64);
+        assert!(!gz_path.exists(), "staged gz file must be deleted");
+
+        // Path traversal di luar stage_root harus ditolak
+        let outside = std::env::temp_dir().join(format!("outside-{}.sql", std::process::id()));
+        fs::write(&outside, "SELECT 1;\n").unwrap();
+        assert!(import_database_dump(
+            Engine::Postgresql,
+            "app_db",
+            "u_app",
+            "Passw0rd-Valid-1234",
+            outside.to_str().unwrap(),
+            &dir,
+            false,
+            true,
+        )
+        .is_err());
+        let _ = fs::remove_file(&outside);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

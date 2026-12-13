@@ -10,11 +10,11 @@ use proto::v1::{
     FileListRequest, FileMkdirRequest, FileReadRequest, FileRenameRequest, FileWriteRequest,
     FirewallRuleMsg, GetAgentInfoRequest, GetAgentInfoResponse, GetHostMetricsRequest,
     GetHostMetricsResponse, GetSiteLogsRequest, GetSiteVhostRequest,
-    ImportCustomCertificateRequest, ImportDatabaseRequest, InspectDatabaseRequest,
-    InstallPhpVersionRequest, InstallSiteAppRequest, InstallSiteAppResponse,
-    IssueCertificateRequest, IssueCertificateResponse, ListContainersRequest,
-    ListPhpVersionsRequest, ListServicesRequest, ManageVpnRequest, ManageVpnResponse,
-    OptimizeDatabaseRequest, PhpVersionStatusMsg, ProvisionDatabaseRequest,
+    ImportCustomCertificateRequest, ImportDatabaseDumpRequest, ImportDatabaseRequest,
+    InspectDatabaseRequest, InstallPhpVersionRequest, InstallSiteAppRequest,
+    InstallSiteAppResponse, IssueCertificateRequest, IssueCertificateResponse,
+    ListContainersRequest, ListPhpVersionsRequest, ListServicesRequest, ManageVpnRequest,
+    ManageVpnResponse, OptimizeDatabaseRequest, PhpVersionStatusMsg, ProvisionDatabaseRequest,
     ProvisionSftpUserRequest, ProvisionSiteRequest, ProvisionSiteResponse, QueryDatabaseRequest,
     QueryDatabaseResponse, RequestEnvelope, RestartServiceRequest, RestoreBackupRequest,
     RestoreBackupResponse, ServiceStatusMsg, SyncCronRequest, SyncFirewallRulesRequest,
@@ -786,6 +786,34 @@ pub async fn import_database(
         .map_err(|e| format!("agentd import_database gagal: {}", e.message()))?
         .into_inner();
     Ok((resp.bytes_imported, resp.message))
+}
+
+pub async fn import_database_dump(
+    sock: PathBuf,
+    engine: String,
+    db_name: String,
+    db_user: String,
+    db_password: String,
+    staged_path: String,
+    clean_before_import: bool,
+) -> Result<(u64, bool, String), String> {
+    let mut client = connect_uds(sock).await?;
+    let mut req = tonic::Request::new(ImportDatabaseDumpRequest {
+        envelope: Some(envelope()),
+        engine,
+        db_name,
+        db_user,
+        db_password,
+        staged_path,
+        clean_before_import,
+    });
+    req.set_timeout(std::time::Duration::from_secs(210));
+    let resp = client
+        .import_database_dump(req)
+        .await
+        .map_err(|e| e.message().to_string())?
+        .into_inner();
+    Ok((resp.sql_bytes_imported, resp.compressed, resp.message))
 }
 
 pub async fn change_database_password(

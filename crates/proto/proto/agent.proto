@@ -749,6 +749,18 @@ message CollectSecuritySignalsResponse {
   repeated SshAttackerMsg top_ssh_attackers = 9;
 }
 
+message ConfigureSshPortRequest {
+  RequestEnvelope envelope = 1;
+  uint32 new_port = 2;
+  uint32 old_port = 3;
+}
+
+message ConfigureSshPortResponse {
+  AgentResultCode code = 1;
+  uint32 active_port = 2;
+  string message = 3;
+}
+
 service AgentService {
   rpc GetAgentInfo(GetAgentInfoRequest) returns (GetAgentInfoResponse);
   rpc GetHostMetrics(GetHostMetricsRequest) returns (GetHostMetricsResponse);
@@ -800,4 +812,5 @@ service AgentService {
   rpc ExecuteBackup(ExecuteBackupRequest) returns (ExecuteBackupResponse);
   rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
   rpc CollectSecuritySignals(CollectSecuritySignalsRequest) returns (CollectSecuritySignalsResponse);
+  rpc ConfigureSshPort(ConfigureSshPortRequest) returns (ConfigureSshPortResponse);
 }

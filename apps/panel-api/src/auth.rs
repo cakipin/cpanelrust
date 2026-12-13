@@ -79,12 +79,25 @@ async fn mfa_state(
 
 pub async fn login(
     State(st): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<LoginReq>,
 ) -> Result<Response, ApiError> {
+    let client_ip = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from);
     if validate_username(&req.username).is_err() || validate_password(&req.password).is_err() {
         tracing::warn!(username = %req.username, "login ditolak: format username/password tidak valid");
         // Respons seragam agar tidak membocorkan aturan/keberadaan akun.
         let _ = db::password::verify_password(&req.password, db::password::dummy_hash());
+        if let Some(ip) = client_ip {
+            let st_bg = st.clone();
+            tokio::spawn(async move {
+                crate::security_suite::record_login_failure_and_autoban(&st_bg, &ip).await;
+            });
+        }
         return Err(ApiError::Unauthorized);
     }
     let user = db::repo::find_user_by_username(&st.pool, &req.username).await?;
@@ -100,6 +113,12 @@ pub async fn login(
             json!({"reason":"unknown_user"}),
         )
         .await?;
+        if let Some(ip) = client_ip {
+            let st_bg = st.clone();
+            tokio::spawn(async move {
+                crate::security_suite::record_login_failure_and_autoban(&st_bg, &ip).await;
+            });
+        }
         return Err(ApiError::Unauthorized);
     };
     if user.locked_until.is_some_and(|t| t > chrono::Utc::now()) {
@@ -118,6 +137,12 @@ pub async fn login(
     let ok = db::password::verify_password(&req.password, &user.password_hash);
     if !ok || user.status != "active" || user.role.is_none() {
         db::repo::record_login_failure(&st.pool, user.id).await?;
+        if let Some(ip) = client_ip {
+            let st_bg = st.clone();
+            tokio::spawn(async move {
+                crate::security_suite::record_login_failure_and_autoban(&st_bg, &ip).await;
+            });
+        }
         db::repo::audit(
             &st.pool,
             Some(user.id),

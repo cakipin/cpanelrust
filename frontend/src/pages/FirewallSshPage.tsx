@@ -1,6 +1,7 @@
 import { Cloud, KeyRound, Lock, Plus, RefreshCw, RotateCcw, Shield, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type FirewallRuleItem, type SshKeyItem } from "../api";
+import { SshPortCard } from "../components/SecurityAutoBanCard";
 import {
   ConfirmModal,
   EmptyState,
@@ -429,6 +430,8 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
       {/* Tab 2: SSH Public Keys */}
       {activeTab === "ssh" && (
       <div className="space-y-4">
+        <SshPortCard onToast={onToast} />
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound className="w-5 h-5" style={{ color: "var(--accent-primary)" }} />

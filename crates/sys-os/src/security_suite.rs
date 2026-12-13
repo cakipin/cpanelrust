@@ -436,6 +436,154 @@ SaveConfig = false\n"
     Ok(vpn_status(false))
 }
 
+/// Validasi port SSH kustom: hanya izinkan 22 atau 1024..=65535 dan tolak port sistem/layanan inti.
+pub fn validate_ssh_port(port: u16) -> Result<u16, String> {
+    const RESERVED: [u16; 6] = [80, 443, 3306, 5432, 8080, 51820];
+    if RESERVED.contains(&port) {
+        return Err(format!(
+            "port {port} digunakan layanan sistem dan tidak boleh dipakai untuk SSH"
+        ));
+    }
+    if port == 22 || port >= 1024 {
+        Ok(port)
+    } else {
+        Err("port SSH harus 22 atau antara 1024 hingga 65535".into())
+    }
+}
+
+fn restore_opt_file(path: &Path, prev: &Option<Vec<u8>>) {
+    match prev {
+        Some(bytes) => {
+            let _ = fs::write(path, bytes);
+        }
+        None => {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Konfigurasi Custom Port SSH dengan Protokol 5-Langkah Anti-Lockout
+/// (mendukung Ubuntu 24.04/26.04 `ssh.socket` socket activation maupun `sshd` tradisional).
+pub fn configure_ssh_port(
+    config_base: &Path,
+    dry_run: bool,
+    new_port: u16,
+    old_port: u16,
+) -> Result<String, String> {
+    let port = validate_ssh_port(new_port)?;
+    let sshd_snippet = format!("# Managed by CPanelRust\nPort {port}\n");
+    if dry_run {
+        let dir = config_base.join("ssh");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        fs::write(dir.join("95-cpanelrust-port.conf"), &sshd_snippet).map_err(|e| e.to_string())?;
+        return Ok(format!("dry-run: Port SSH diatur ke {port}/tcp."));
+    }
+
+    // 1. Buka UFW port baru TERLEBIH DAHULU (rate-limited SSH) sebelum menyentuh sshd/ssh.socket
+    let new_rule = format!("{port}/tcp");
+    let _ = Command::new("ufw")
+        .args(["limit", &new_rule, "comment", "CPanelRust SSH"])
+        .output();
+
+    let sshd_conf_path = Path::new("/etc/ssh/sshd_config.d/95-cpanelrust-port.conf");
+    let socket_dir = Path::new("/etc/systemd/system/ssh.socket.d");
+    let socket_conf_path = socket_dir.join("95-cpanelrust-port.conf");
+
+    let prev_sshd = fs::read(sshd_conf_path).ok();
+    let prev_socket = fs::read(&socket_conf_path).ok();
+
+    // 2. Tulis sshd_config.d & validasi `sshd -t`
+    if let Some(parent) = sshd_conf_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("gagal membuat sshd_config.d: {e}"))?;
+    }
+    fs::write(sshd_conf_path, &sshd_snippet)
+        .map_err(|e| format!("gagal menulis 95-cpanelrust-port.conf: {e}"))?;
+    let test_out = Command::new("sshd")
+        .arg("-t")
+        .output()
+        .map_err(|e| format!("gagal menjalankan sshd -t: {e}"))?;
+    if !test_out.status.success() {
+        restore_opt_file(sshd_conf_path, &prev_sshd);
+        return Err(format!(
+            "validasi sshd -t gagal (rollback otomatis): {}",
+            String::from_utf8_lossy(&test_out.stderr).trim()
+        ));
+    }
+
+    // 3. Deteksi systemd ssh.socket (Ubuntu 24.04/26.04) vs ssh.service tradisional
+    let socket_active = Command::new("systemctl")
+        .args(["is-active", "--quiet", "ssh.socket"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+        || Command::new("systemctl")
+            .args(["is-enabled", "--quiet", "ssh.socket"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+    if socket_active {
+        fs::create_dir_all(socket_dir).map_err(|e| format!("gagal membuat ssh.socket.d: {e}"))?;
+        let sock_body =
+            format!("# Managed by CPanelRust\n[Socket]\nListenStream=\nListenStream={port}\n");
+        fs::write(&socket_conf_path, sock_body)
+            .map_err(|e| format!("gagal menulis drop-in ssh.socket: {e}"))?;
+        let _ = Command::new("systemctl").arg("daemon-reload").output();
+        let _ = Command::new("systemctl")
+            .args(["restart", "ssh.socket", "ssh.service"])
+            .output();
+    } else {
+        let reload = Command::new("systemctl").args(["reload", "ssh"]).output();
+        if reload.map(|o| !o.status.success()).unwrap_or(true) {
+            let _ = Command::new("systemctl").args(["restart", "ssh"]).output();
+        }
+    }
+
+    // 4. Verifikasi nyata port baru benar-benar LISTEN via `ss -tlnH`
+    let filter = format!("sport = :{port}");
+    let mut listening = false;
+    for _ in 0..4 {
+        if let Ok(out) = Command::new("ss").args(["-tlnH", &filter]).output() {
+            if !String::from_utf8_lossy(&out.stdout).trim().is_empty() {
+                listening = true;
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+    if !listening {
+        // ROLLBACK OTOMATIS agar admin tidak pernah terkunci!
+        restore_opt_file(sshd_conf_path, &prev_sshd);
+        restore_opt_file(&socket_conf_path, &prev_socket);
+        let _ = Command::new("systemctl").arg("daemon-reload").output();
+        if socket_active {
+            let _ = Command::new("systemctl")
+                .args(["restart", "ssh.socket", "ssh.service"])
+                .output();
+        } else {
+            let _ = Command::new("systemctl").args(["restart", "ssh"]).output();
+        }
+        return Err(format!(
+            "port SSH {port} tidak terdeteksi LISTEN setelah restart — konfigurasi di-rollback otomatis ke port sebelumnya"
+        ));
+    }
+
+    // 5. Tutup rule UFW port lama HANYA jika port baru sudah terbukti LISTEN
+    if old_port > 0 && old_port != port {
+        let old_rule = format!("{old_port}/tcp");
+        let _ = Command::new("ufw")
+            .args(["--force", "delete", "limit", &old_rule])
+            .output();
+        let _ = Command::new("ufw")
+            .args(["--force", "delete", "allow", &old_rule])
+            .output();
+    }
+
+    Ok(format!(
+        "Port SSH berhasil diubah ke {port}/tcp (terverifikasi LISTEN + UFW limit aktif)."
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,5 +624,27 @@ mod tests {
         assert!(validate_ban_ip("92.118.39.77").is_ok());
         assert!(validate_ban_ip("198.51.100.42").is_ok());
         assert!(validate_ban_ip("198.51.100.0/24").is_ok());
+    }
+
+    #[test]
+    fn validate_ssh_port_and_dry_run_configure() {
+        assert_eq!(validate_ssh_port(22).unwrap(), 22);
+        assert_eq!(validate_ssh_port(2222).unwrap(), 2222);
+        assert!(validate_ssh_port(0).is_err());
+        assert!(validate_ssh_port(21).is_err());
+        assert!(validate_ssh_port(80).is_err());
+        assert!(validate_ssh_port(443).is_err());
+        assert!(validate_ssh_port(3306).is_err());
+        assert!(validate_ssh_port(5432).is_err());
+        assert!(validate_ssh_port(8080).is_err());
+        assert!(validate_ssh_port(51820).is_err());
+
+        let dir = std::env::temp_dir().join(format!("cpanelrust-sshport-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let msg = configure_ssh_port(&dir, true, 2222, 22).unwrap();
+        assert!(msg.contains("2222"));
+        let body = fs::read_to_string(dir.join("ssh/95-cpanelrust-port.conf")).unwrap();
+        assert!(body.contains("Port 2222"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

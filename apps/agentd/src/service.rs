@@ -3,20 +3,20 @@ use docker_engine::{validate_compose, DockerManager};
 use proto::v1::{
     agent_service_server::AgentService, AgentResultCode, ChangeDatabasePasswordRequest,
     ChangeDatabasePasswordResponse, CollectSecuritySignalsRequest, CollectSecuritySignalsResponse,
-    ConfigurePanelDomainRequest, ConfigurePanelDomainResponse, ContainerActionRequest,
-    ContainerActionResponse, ContainerMsg, DbQueryRowMsg, DbTableStatMsg, DeleteSftpUserRequest,
-    DeleteSftpUserResponse, DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest,
-    DeployComposeResponse, DiskMetric, DropDatabaseRequest, DropDatabaseResponse,
-    ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest, ExportDatabaseResponse,
-    FileChmodRequest, FileChmodResponse, FileCompressRequest, FileCompressResponse,
-    FileCopyRequest, FileCopyResponse, FileDeleteRequest, FileDeleteResponse, FileEntryMsg,
-    FileExtractRequest, FileExtractResponse, FileListRequest, FileListResponse, FileMkdirRequest,
-    FileMkdirResponse, FileReadRequest, FileReadResponse, FileRenameRequest, FileRenameResponse,
-    FileWriteRequest, FileWriteResponse, GetAgentInfoRequest, GetAgentInfoResponse,
-    GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest, GetSiteLogsResponse,
-    GetSiteVhostRequest, GetSiteVhostResponse, ImportCustomCertificateRequest,
-    ImportDatabaseDumpRequest, ImportDatabaseDumpResponse, ImportDatabaseRequest,
-    ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
+    ConfigurePanelDomainRequest, ConfigurePanelDomainResponse, ConfigureSshPortRequest,
+    ConfigureSshPortResponse, ContainerActionRequest, ContainerActionResponse, ContainerMsg,
+    DbQueryRowMsg, DbTableStatMsg, DeleteSftpUserRequest, DeleteSftpUserResponse,
+    DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest, DeployComposeResponse, DiskMetric,
+    DropDatabaseRequest, DropDatabaseResponse, ExecuteBackupRequest, ExecuteBackupResponse,
+    ExportDatabaseRequest, ExportDatabaseResponse, FileChmodRequest, FileChmodResponse,
+    FileCompressRequest, FileCompressResponse, FileCopyRequest, FileCopyResponse,
+    FileDeleteRequest, FileDeleteResponse, FileEntryMsg, FileExtractRequest, FileExtractResponse,
+    FileListRequest, FileListResponse, FileMkdirRequest, FileMkdirResponse, FileReadRequest,
+    FileReadResponse, FileRenameRequest, FileRenameResponse, FileWriteRequest, FileWriteResponse,
+    GetAgentInfoRequest, GetAgentInfoResponse, GetHostMetricsRequest, GetHostMetricsResponse,
+    GetSiteLogsRequest, GetSiteLogsResponse, GetSiteVhostRequest, GetSiteVhostResponse,
+    ImportCustomCertificateRequest, ImportDatabaseDumpRequest, ImportDatabaseDumpResponse,
+    ImportDatabaseRequest, ImportDatabaseResponse, InspectDatabaseRequest, InspectDatabaseResponse,
     InstallPhpVersionRequest, InstallPhpVersionResponse, InstallSiteAppRequest,
     InstallSiteAppResponse, IssueCertificateRequest, IssueCertificateResponse,
     ListContainersRequest, ListContainersResponse, ListPhpVersionsRequest, ListPhpVersionsResponse,
@@ -1550,6 +1550,34 @@ impl AgentService for AgentRpcService {
                     failed_attempts: a.failed_attempts,
                 })
                 .collect(),
+        }))
+    }
+
+    async fn configure_ssh_port(
+        &self,
+        req: Request<ConfigureSshPortRequest>,
+    ) -> Result<Response<ConfigureSshPortResponse>, Status> {
+        let uid = Self::peer_uid(&req);
+        let r = req.get_ref();
+        self.gateway
+            .verify(uid, r.envelope.as_ref())
+            .map_err(|e| *e)?;
+        let new_port =
+            u16::try_from(r.new_port).map_err(|_| Status::invalid_argument("invalid_new_port"))?;
+        let old_port =
+            u16::try_from(r.old_port).map_err(|_| Status::invalid_argument("invalid_old_port"))?;
+        let base = self.config_base.clone();
+        let dry_run = self.dry_run;
+        let message = tokio::task::spawn_blocking(move || {
+            sys_os::security_suite::configure_ssh_port(&base, dry_run, new_port, old_port)
+        })
+        .await
+        .map_err(|e| Status::internal(format!("join error: {e}")))?
+        .map_err(Status::invalid_argument)?;
+        Ok(Response::new(ConfigureSshPortResponse {
+            code: AgentResultCode::Succeeded as i32,
+            active_port: u32::from(new_port),
+            message,
         }))
     }
 }

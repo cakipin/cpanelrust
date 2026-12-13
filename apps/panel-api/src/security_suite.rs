@@ -11,15 +11,25 @@ use chrono::Utc;
 use proto::v1::{SyncWafAndIpsRequest, VpnPeerMsg};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::net::IpAddr;
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    path::Path as FsPath,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
-async fn push_waf_to_agent(st: &AppState) -> Result<String, ApiError> {
-    let cfg = db::security::get_waf_config(&st.pool).await?;
-    let banned = db::security::list_banned_ips(&st.pool).await?;
+async fn push_waf_to_agent_raw(pool: &db::PgPool, agent_socket: &FsPath) -> Result<String, String> {
+    let cfg = db::security::get_waf_config(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let banned = db::security::list_banned_ips(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     let ips: Vec<String> = banned.into_iter().map(|b| b.ip_cidr).collect();
     agent_client::sync_waf_and_ips(
-        st.cfg.agent_socket_path.clone(),
+        agent_socket.to_path_buf(),
         SyncWafAndIpsRequest {
             envelope: None,
             enabled: cfg.enabled,
@@ -33,7 +43,12 @@ async fn push_waf_to_agent(st: &AppState) -> Result<String, ApiError> {
         },
     )
     .await
-    .map_err(ApiError::Internal)
+}
+
+async fn push_waf_to_agent(st: &AppState) -> Result<String, ApiError> {
+    push_waf_to_agent_raw(&st.pool, &st.cfg.agent_socket_path)
+        .await
+        .map_err(ApiError::Internal)
 }
 
 pub async fn get_waf(State(st): State<AppState>, s: AuthSession) -> Result<Json<Value>, ApiError> {
@@ -62,10 +77,30 @@ pub async fn get_waf(State(st): State<AppState>, s: AuthSession) -> Result<Json<
             "block_scanners": cfg.block_scanners,
             "rate_limit_login": cfg.rate_limit_login,
             "rate_limit_rpm": cfg.rate_limit_rpm,
+            "ssh_port": cfg.ssh_port,
+            "auto_ban_login": cfg.auto_ban_login,
+            "login_fail_threshold": cfg.login_fail_threshold,
+            "login_ban_mins": cfg.login_ban_mins,
+            "auto_ban_ssh": cfg.auto_ban_ssh,
+            "ssh_fail_threshold": cfg.ssh_fail_threshold,
+            "ssh_ban_mins": cfg.ssh_ban_mins,
             "updated_at": cfg.updated_at,
         },
         "banned_ips": banned_json,
     })))
+}
+
+fn default_login_threshold() -> i32 {
+    5
+}
+fn default_login_ban_mins() -> i32 {
+    60
+}
+fn default_ssh_threshold() -> i32 {
+    10
+}
+fn default_ssh_ban_mins() -> i32 {
+    1440
 }
 
 #[derive(Deserialize)]
@@ -78,6 +113,18 @@ pub struct UpdateWafReq {
     block_scanners: bool,
     rate_limit_login: bool,
     rate_limit_rpm: i32,
+    #[serde(default)]
+    auto_ban_login: bool,
+    #[serde(default = "default_login_threshold")]
+    login_fail_threshold: i32,
+    #[serde(default = "default_login_ban_mins")]
+    login_ban_mins: i32,
+    #[serde(default)]
+    auto_ban_ssh: bool,
+    #[serde(default = "default_ssh_threshold")]
+    ssh_fail_threshold: i32,
+    #[serde(default = "default_ssh_ban_mins")]
+    ssh_ban_mins: i32,
 }
 
 pub async fn update_waf(
@@ -89,6 +136,13 @@ pub async fn update_waf(
     if !(5..=600).contains(&req.rate_limit_rpm) {
         return Err(ApiError::BadRequest("invalid_rate_limit_rpm"));
     }
+    if !(3..=50).contains(&req.login_fail_threshold) || !(0..=43200).contains(&req.login_ban_mins) {
+        return Err(ApiError::BadRequest("invalid_login_autoban_config"));
+    }
+    if !(3..=100).contains(&req.ssh_fail_threshold) || !(0..=43200).contains(&req.ssh_ban_mins) {
+        return Err(ApiError::BadRequest("invalid_ssh_autoban_config"));
+    }
+    let current = db::security::get_waf_config(&st.pool).await?;
     let row = db::security::WafConfigRow {
         enabled: req.enabled,
         block_sqli: req.block_sqli,
@@ -97,6 +151,13 @@ pub async fn update_waf(
         block_scanners: req.block_scanners,
         rate_limit_login: req.rate_limit_login,
         rate_limit_rpm: req.rate_limit_rpm,
+        ssh_port: current.ssh_port,
+        auto_ban_login: req.auto_ban_login,
+        login_fail_threshold: req.login_fail_threshold,
+        login_ban_mins: req.login_ban_mins,
+        auto_ban_ssh: req.auto_ban_ssh,
+        ssh_fail_threshold: req.ssh_fail_threshold,
+        ssh_ban_mins: req.ssh_ban_mins,
         updated_at: Utc::now(),
     };
     db::security::update_waf_config(&st.pool, &row).await?;
@@ -108,10 +169,179 @@ pub async fn update_waf(
         "security.waf.update",
         Some(("waf", "global")),
         "success",
-        json!({ "enabled": req.enabled, "rpm": req.rate_limit_rpm }),
+        json!({
+            "enabled": req.enabled,
+            "rpm": req.rate_limit_rpm,
+            "auto_ban_login": req.auto_ban_login,
+            "auto_ban_ssh": req.auto_ban_ssh,
+        }),
     )
     .await?;
     Ok(Json(json!({ "ok": true, "message": msg })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSshPortReq {
+    port: u16,
+}
+
+pub async fn update_ssh_port(
+    State(st): State<AppState>,
+    s: AuthSession,
+    Json(req): Json<UpdateSshPortReq>,
+) -> Result<Json<Value>, ApiError> {
+    require_admin(&s)?;
+    const RESERVED: [u16; 6] = [80, 443, 3306, 5432, 8080, 51820];
+    if RESERVED.contains(&req.port) || (req.port != 22 && req.port < 1024) {
+        return Err(ApiError::BadRequest("invalid_ssh_port"));
+    }
+    let current = db::security::get_waf_config(&st.pool).await?;
+    let old_port = u32::try_from(current.ssh_port).unwrap_or(22);
+    let (active_port, message) = agent_client::configure_ssh_port(
+        st.cfg.agent_socket_path.clone(),
+        u32::from(req.port),
+        old_port,
+    )
+    .await
+    .map_err(ApiError::Internal)?;
+    db::security::update_ssh_port(&st.pool, active_port as i32).await?;
+    db::repo::audit(
+        &st.pool,
+        Some(s.user_id),
+        None,
+        "security.ssh_port.update",
+        Some(("ssh", &active_port.to_string())),
+        "success",
+        json!({ "old_port": old_port, "new_port": active_port }),
+    )
+    .await?;
+    Ok(Json(json!({
+        "ok": true,
+        "ssh_port": active_port,
+        "message": message,
+    })))
+}
+
+/// Lacak gagal login per IP klien (window 10 menit) dan auto-ban jika `auto_ban_login` aktif.
+pub async fn record_login_failure_and_autoban(st: &AppState, client_ip: &str) {
+    let ip = client_ip.trim();
+    let Ok(parsed_ip) = ip.parse::<IpAddr>() else {
+        return;
+    };
+    if !domain::host_sec::is_safe_public_ban_ip(parsed_ip) {
+        return;
+    }
+    static TRACKER: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
+    let count = {
+        let lock = TRACKER.get_or_init(|| Mutex::new(HashMap::new()));
+        let Ok(mut map) = lock.lock() else {
+            return;
+        };
+        if map.len() > 2000 {
+            map.clear();
+        }
+        let now = Instant::now();
+        let cutoff = Duration::from_secs(600);
+        let entry = map.entry(ip.to_string()).or_default();
+        entry.retain(|t| now.saturating_duration_since(*t) <= cutoff);
+        entry.push(now);
+        entry.len()
+    };
+
+    let Ok(cfg) = db::security::get_waf_config(&st.pool).await else {
+        return;
+    };
+    if !cfg.auto_ban_login || count < (cfg.login_fail_threshold.max(3) as usize) {
+        return;
+    }
+    if db::security::is_ip_banned(&st.pool, ip)
+        .await
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let expires_at = (cfg.login_ban_mins > 0)
+        .then(|| Utc::now() + chrono::Duration::minutes(i64::from(cfg.login_ban_mins)));
+    let reason = format!("Auto-ban Login: {count}x gagal login panel");
+    if db::security::ban_ip(&st.pool, ip, &reason, "auto_login", expires_at)
+        .await
+        .is_ok()
+    {
+        let _ = push_waf_to_agent_raw(&st.pool, &st.cfg.agent_socket_path).await;
+        let _ = db::repo::audit(
+            &st.pool,
+            None,
+            None,
+            "security.ips.auto_ban",
+            Some(("ip", ip)),
+            "success",
+            json!({ "source": "auto_login", "fails": count, "mins": cfg.login_ban_mins }),
+        )
+        .await;
+    }
+}
+
+/// Dipanggil background worker tiap 2 menit: auto-unban IP kedaluwarsa + auto-ban brute-force SSH bila aktif.
+pub async fn run_autoban_maintenance(pool: &db::PgPool, agent_socket: &FsPath) {
+    let purged = db::security::purge_expired_banned_ips(pool)
+        .await
+        .unwrap_or(0);
+    let mut changed = purged > 0;
+
+    if let Ok(cfg) = db::security::get_waf_config(pool).await {
+        if cfg.auto_ban_ssh {
+            if let Ok(sig) =
+                agent_client::collect_security_signals(agent_socket.to_path_buf()).await
+            {
+                let threshold = u32::try_from(cfg.ssh_fail_threshold.max(3)).unwrap_or(10);
+                let expires_at = (cfg.ssh_ban_mins > 0)
+                    .then(|| Utc::now() + chrono::Duration::minutes(i64::from(cfg.ssh_ban_mins)));
+                for atk in sig.top_ssh_attackers {
+                    if atk.failed_attempts < threshold {
+                        continue;
+                    }
+                    let Ok(parsed_ip) = atk.ip.parse::<IpAddr>() else {
+                        continue;
+                    };
+                    if !domain::host_sec::is_safe_public_ban_ip(parsed_ip) {
+                        continue;
+                    }
+                    if db::security::is_ip_banned(pool, &atk.ip)
+                        .await
+                        .unwrap_or(true)
+                    {
+                        continue;
+                    }
+                    let reason = format!("Auto-ban SSH: {}x gagal login", atk.failed_attempts);
+                    if db::security::ban_ip(pool, &atk.ip, &reason, "auto_ssh", expires_at)
+                        .await
+                        .is_ok()
+                    {
+                        changed = true;
+                        let _ = db::repo::audit(
+                            pool,
+                            None,
+                            None,
+                            "security.ips.auto_ban",
+                            Some(("ip", &atk.ip)),
+                            "success",
+                            json!({
+                                "source": "auto_ssh",
+                                "fails": atk.failed_attempts,
+                                "mins": cfg.ssh_ban_mins
+                            }),
+                        )
+                        .await;
+                    }
+                }
+            }
+        }
+    }
+
+    if changed {
+        let _ = push_waf_to_agent_raw(pool, agent_socket).await;
+    }
 }
 
 #[derive(Deserialize)]

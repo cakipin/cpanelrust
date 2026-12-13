@@ -12,6 +12,13 @@ pub struct WafConfigRow {
     pub block_scanners: bool,
     pub rate_limit_login: bool,
     pub rate_limit_rpm: i32,
+    pub ssh_port: i32,
+    pub auto_ban_login: bool,
+    pub login_fail_threshold: i32,
+    pub login_ban_mins: i32,
+    pub auto_ban_ssh: bool,
+    pub ssh_fail_threshold: i32,
+    pub ssh_ban_mins: i32,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -39,7 +46,9 @@ pub async fn get_waf_config(pool: &PgPool) -> Result<WafConfigRow> {
         .execute(pool)
         .await?;
     let r = sqlx::query(
-        "SELECT enabled, block_sqli, block_xss, block_lfi, block_scanners, rate_limit_login, rate_limit_rpm, updated_at \
+        "SELECT enabled, block_sqli, block_xss, block_lfi, block_scanners, rate_limit_login, rate_limit_rpm, \
+         ssh_port, auto_ban_login, login_fail_threshold, login_ban_mins, \
+         auto_ban_ssh, ssh_fail_threshold, ssh_ban_mins, updated_at \
          FROM waf_config WHERE id = 1",
     )
     .fetch_one(pool)
@@ -52,6 +61,13 @@ pub async fn get_waf_config(pool: &PgPool) -> Result<WafConfigRow> {
         block_scanners: r.get("block_scanners"),
         rate_limit_login: r.get("rate_limit_login"),
         rate_limit_rpm: r.get("rate_limit_rpm"),
+        ssh_port: r.get("ssh_port"),
+        auto_ban_login: r.get("auto_ban_login"),
+        login_fail_threshold: r.get("login_fail_threshold"),
+        login_ban_mins: r.get("login_ban_mins"),
+        auto_ban_ssh: r.get("auto_ban_ssh"),
+        ssh_fail_threshold: r.get("ssh_fail_threshold"),
+        ssh_ban_mins: r.get("ssh_ban_mins"),
         updated_at: r.get("updated_at"),
     })
 }
@@ -59,7 +75,10 @@ pub async fn get_waf_config(pool: &PgPool) -> Result<WafConfigRow> {
 pub async fn update_waf_config(pool: &PgPool, cfg: &WafConfigRow) -> Result<WafConfigRow> {
     sqlx::query(
         "UPDATE waf_config SET enabled=$1, block_sqli=$2, block_xss=$3, block_lfi=$4, \
-         block_scanners=$5, rate_limit_login=$6, rate_limit_rpm=$7, updated_at=now() WHERE id=1",
+         block_scanners=$5, rate_limit_login=$6, rate_limit_rpm=$7, \
+         auto_ban_login=$8, login_fail_threshold=$9, login_ban_mins=$10, \
+         auto_ban_ssh=$11, ssh_fail_threshold=$12, ssh_ban_mins=$13, \
+         updated_at=now() WHERE id=1",
     )
     .bind(cfg.enabled)
     .bind(cfg.block_sqli)
@@ -68,9 +87,45 @@ pub async fn update_waf_config(pool: &PgPool, cfg: &WafConfigRow) -> Result<WafC
     .bind(cfg.block_scanners)
     .bind(cfg.rate_limit_login)
     .bind(cfg.rate_limit_rpm)
+    .bind(cfg.auto_ban_login)
+    .bind(cfg.login_fail_threshold)
+    .bind(cfg.login_ban_mins)
+    .bind(cfg.auto_ban_ssh)
+    .bind(cfg.ssh_fail_threshold)
+    .bind(cfg.ssh_ban_mins)
     .execute(pool)
     .await?;
     get_waf_config(pool).await
+}
+
+pub async fn update_ssh_port(pool: &PgPool, port: i32) -> Result<()> {
+    sqlx::query("INSERT INTO waf_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE waf_config SET ssh_port = $1, updated_at = now() WHERE id = 1")
+        .bind(port)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn purge_expired_banned_ips(pool: &PgPool) -> Result<u64> {
+    let res = sqlx::query(
+        "DELETE FROM ips_banned_ips WHERE expires_at IS NOT NULL AND expires_at <= now()",
+    )
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn is_ip_banned(pool: &PgPool, ip_cidr: &str) -> Result<bool> {
+    let row = sqlx::query(
+        "SELECT EXISTS(SELECT 1 FROM ips_banned_ips WHERE ip_cidr = $1 AND (expires_at IS NULL OR expires_at > now())) AS exists",
+    )
+    .bind(ip_cidr)
+    .fetch_one(pool)
+    .await?;
+    Ok(row.get("exists"))
 }
 
 pub async fn list_banned_ips(pool: &PgPool) -> Result<Vec<BannedIpRow>> {

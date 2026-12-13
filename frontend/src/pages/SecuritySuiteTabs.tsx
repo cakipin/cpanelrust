@@ -23,6 +23,7 @@ import {
   type VpnStatus,
   type WafConfig,
 } from "../api";
+import { AutoBanSettingsCard } from "../components/SecurityAutoBanCard";
 import {
   EmptyState,
   ErrorState,
@@ -59,8 +60,7 @@ export function WafIpsTab({ onToast }: { onToast: (kind: ToastKind, msg: string)
     void load();
   }, [load]);
 
-  async function handleSaveWaf(e: FormEvent) {
-    e.preventDefault();
+  async function saveWafConfig() {
     if (!cfg) return;
     setBusy(true);
     try {
@@ -72,14 +72,25 @@ export function WafIpsTab({ onToast }: { onToast: (kind: ToastKind, msg: string)
         block_scanners: cfg.block_scanners,
         rate_limit_login: cfg.rate_limit_login,
         rate_limit_rpm: cfg.rate_limit_rpm,
+        auto_ban_login: cfg.auto_ban_login,
+        login_fail_threshold: cfg.login_fail_threshold,
+        login_ban_mins: cfg.login_ban_mins,
+        auto_ban_ssh: cfg.auto_ban_ssh,
+        ssh_fail_threshold: cfg.ssh_fail_threshold,
+        ssh_ban_mins: cfg.ssh_ban_mins,
       });
-      onToast("success", res.message || "Aturan WAF tersinkron ke Nginx.");
+      onToast("success", res.message || "Aturan WAF & Auto-Blokir tersinkron.");
       await load();
     } catch (err) {
-      onToast("error", err instanceof Error ? err.message : "Gagal menyimpan WAF");
+      onToast("error", err instanceof Error ? err.message : "Gagal menyimpan WAF & Auto-Blokir");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleSaveWaf(e: FormEvent) {
+    e.preventDefault();
+    await saveWafConfig();
   }
 
   async function handleBanIp(e: FormEvent) {
@@ -185,6 +196,8 @@ export function WafIpsTab({ onToast }: { onToast: (kind: ToastKind, msg: string)
           </button>
         </div>
       </form>
+
+      <AutoBanSettingsCard cfg={cfg} busy={busy} onChange={setCfg} onSave={saveWafConfig} />
 
       <div
         className="rounded-xl border p-5 space-y-4"

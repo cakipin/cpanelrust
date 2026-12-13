@@ -6,12 +6,17 @@ use std::time::Duration;
 pub fn spawn_recovery_loop(pool: db::PgPool, agent_socket: PathBuf) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
+        let mut tick: u64 = 0;
         loop {
             interval.tick().await;
+            tick = tick.wrapping_add(1);
             match db::jobs::recover_stale_jobs(&pool).await {
                 Ok(0) => {}
                 Ok(n) => tracing::warn!(recovered = n, "crash recovery memindahkan job stale"),
                 Err(e) => tracing::error!(error = %e, "recover_stale_jobs gagal"),
+            }
+            if tick % 4 == 0 {
+                crate::security_suite::run_autoban_maintenance(&pool, &agent_socket).await;
             }
             match db::sites::list_expired_ftp_users(&pool).await {
                 Ok(expired) => {

@@ -274,6 +274,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/security/ips/ban", post(security_suite::ban_ip))
         .route(
+            "/security/ssh-port",
+            axum::routing::put(security_suite::update_ssh_port),
+        )
+        .route(
             "/security/ips/ban/{id}",
             axum::routing::delete(security_suite::unban_ip),
         )

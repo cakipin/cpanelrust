@@ -200,6 +200,13 @@ export interface WafConfig {
   block_scanners: boolean;
   rate_limit_login: boolean;
   rate_limit_rpm: number;
+  ssh_port: number;
+  auto_ban_login: boolean;
+  login_fail_threshold: number;
+  login_ban_mins: number;
+  auto_ban_ssh: boolean;
+  ssh_fail_threshold: number;
+  ssh_ban_mins: number;
   updated_at?: string;
 }
 
@@ -858,10 +865,15 @@ export const api = {
     request<{ ok: boolean }>(`/api/v1/tokens/${id}`, { method: "DELETE" }),
   securityWafGet: () =>
     request<{ config: WafConfig; banned_ips: BannedIpItem[] }>("/api/v1/security/waf"),
-  securityWafUpdate: (body: Omit<WafConfig, "updated_at">) =>
+  securityWafUpdate: (body: Omit<WafConfig, "updated_at" | "ssh_port">) =>
     request<{ ok: boolean; message: string }>("/api/v1/security/waf", {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+  securityUpdateSshPort: (port: number) =>
+    request<{ ok: boolean; ssh_port: number; message: string }>("/api/v1/security/ssh-port", {
+      method: "PUT",
+      body: JSON.stringify({ port }),
     }),
   securityIpsBan: (ip_cidr: string, reason: string) =>
     request<{ id: string; ip_cidr: string; message: string }>("/api/v1/security/ips/ban", {

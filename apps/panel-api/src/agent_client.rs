@@ -3,13 +3,13 @@ use hyper_util::rt::TokioIo;
 use proto::v1::{
     agent_service_client::AgentServiceClient, ChangeDatabasePasswordRequest,
     CollectSecuritySignalsRequest, CollectSecuritySignalsResponse, ConfigurePanelDomainRequest,
-    ContainerActionRequest, ContainerMsg, CronItemMsg, DbTableStatMsg, DeleteSftpUserRequest,
-    DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest, DropDatabaseRequest,
-    ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest, FileChmodRequest,
-    FileCompressRequest, FileCopyRequest, FileDeleteRequest, FileEntryMsg, FileExtractRequest,
-    FileListRequest, FileMkdirRequest, FileReadRequest, FileRenameRequest, FileWriteRequest,
-    FirewallRuleMsg, GetAgentInfoRequest, GetAgentInfoResponse, GetHostMetricsRequest,
-    GetHostMetricsResponse, GetSiteLogsRequest, GetSiteVhostRequest,
+    ConfigureSshPortRequest, ContainerActionRequest, ContainerMsg, CronItemMsg, DbTableStatMsg,
+    DeleteSftpUserRequest, DeleteSiteRequest, DeleteSiteResponse, DeployComposeRequest,
+    DropDatabaseRequest, ExecuteBackupRequest, ExecuteBackupResponse, ExportDatabaseRequest,
+    FileChmodRequest, FileCompressRequest, FileCopyRequest, FileDeleteRequest, FileEntryMsg,
+    FileExtractRequest, FileListRequest, FileMkdirRequest, FileReadRequest, FileRenameRequest,
+    FileWriteRequest, FirewallRuleMsg, GetAgentInfoRequest, GetAgentInfoResponse,
+    GetHostMetricsRequest, GetHostMetricsResponse, GetSiteLogsRequest, GetSiteVhostRequest,
     ImportCustomCertificateRequest, ImportDatabaseDumpRequest, ImportDatabaseRequest,
     InspectDatabaseRequest, InstallPhpVersionRequest, InstallSiteAppRequest,
     InstallSiteAppResponse, IssueCertificateRequest, IssueCertificateResponse,
@@ -942,4 +942,24 @@ pub async fn collect_security_signals(
         .map_err(|e| format!("collect_security_signals gagal: {}", e.message()))?
         .into_inner();
     Ok(resp)
+}
+
+pub async fn configure_ssh_port(
+    sock: PathBuf,
+    new_port: u32,
+    old_port: u32,
+) -> Result<(u32, String), String> {
+    let mut client = connect_uds(sock).await?;
+    let mut g = tonic::Request::new(ConfigureSshPortRequest {
+        envelope: Some(envelope()),
+        new_port,
+        old_port,
+    });
+    g.set_timeout(std::time::Duration::from_secs(30));
+    let resp = client
+        .configure_ssh_port(g)
+        .await
+        .map_err(|e| e.message().to_string())?
+        .into_inner();
+    Ok((resp.active_port, resp.message))
 }

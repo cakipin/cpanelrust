@@ -543,11 +543,25 @@ pub async fn install_app(
                 .chars()
                 .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                 .collect::<String>();
+            let welcome_html = crate::branded_templates::render_branded_welcome_html(
+                domain,
+                "Rust",
+                "Siap Deploy Binary",
+            );
+            crate::branded_templates::write_brand_logo(&spec.site_root)?;
+            write_file_if_allowed(
+                &spec.site_root,
+                "index.html",
+                &welcome_html,
+                spec.overwrite,
+                0o644,
+                &mut created,
+            )?;
             let cargo_toml = format!(
                 "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n"
             );
             let main_rs = format!(
-                "use std::{{env, io::{{Read, Write}}, net::TcpListener}};\n\nfn main() {{\n    let port = env::var(\"PORT\").unwrap_or_else(|_| \"8081\".into());\n    let addr = format!(\"127.0.0.1:{{port}}\");\n    let listener = TcpListener::bind(&addr).expect(\"bind failed\");\n    println!(\"Rust app {domain} listening on http://{{addr}}\");\n    for mut stream in listener.incoming().flatten() {{\n        let mut buf = [0u8; 512];\n        let _ = stream.read(&mut buf);\n        let req = String::from_utf8_lossy(&buf);\n        let body = if req.starts_with(\"GET /healthz\") {{\n            \"{{\\\"ok\\\":true,\\\"runtime\\\":\\\"rust\\\",\\\"domain\\\":\\\"{domain}\\\"}}\"\n        }} else {{\n            \"{{\\\"status\\\":\\\"ok\\\",\\\"runtime\\\":\\\"rust\\\",\\\"domain\\\":\\\"{domain}\\\"}}\"\n        }};\n        let resp = format!(\"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {{}}\\r\\n\\r\\n{{body}}\", body.len());\n        let _ = stream.write_all(resp.as_bytes());\n    }}\n}}\n"
+                "use std::{{env, fs, io::{{Read, Write}}, net::TcpListener}};\n\nfn main() {{\n    let port = env::var(\"PORT\").unwrap_or_else(|_| \"8081\".into());\n    let addr = format!(\"127.0.0.1:{{port}}\");\n    let listener = TcpListener::bind(&addr).expect(\"bind failed\");\n    println!(\"Rust app {domain} listening on http://{{addr}}\");\n    for mut stream in listener.incoming().flatten() {{\n        let mut buf = [0u8; 512];\n        let _ = stream.read(&mut buf);\n        let req = String::from_utf8_lossy(&buf);\n        if req.starts_with(\"GET /healthz\") {{\n            let body = \"{{\\\"ok\\\":true,\\\"runtime\\\":\\\"rust\\\",\\\"domain\\\":\\\"{domain}\\\"}}\";\n            let resp = format!(\"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {{}}\\r\\n\\r\\n{{body}}\", body.len());\n            let _ = stream.write_all(resp.as_bytes());\n        }} else if req.starts_with(\"GET /logo.png\") {{\n            if let Ok(bytes) = fs::read(\"logo.png\") {{\n                let head = format!(\"HTTP/1.1 200 OK\\r\\nContent-Type: image/png\\r\\nContent-Length: {{}}\\r\\n\\r\\n\", bytes.len());\n                let _ = stream.write_all(head.as_bytes());\n                let _ = stream.write_all(&bytes);\n            }} else {{\n                let _ = stream.write_all(b\"HTTP/1.1 404 Not Found\\r\\nContent-Length: 0\\r\\n\\r\\n\");\n            }}\n        }} else if let Ok(html) = fs::read_to_string(\"index.html\") {{\n            let resp = format!(\"HTTP/1.1 200 OK\\r\\nContent-Type: text/html; charset=utf-8\\r\\nContent-Length: {{}}\\r\\n\\r\\n{{html}}\", html.len());\n            let _ = stream.write_all(resp.as_bytes());\n        }} else {{\n            let body = \"{{\\\"status\\\":\\\"ok\\\",\\\"runtime\\\":\\\"rust\\\",\\\"domain\\\":\\\"{domain}\\\"}}\";\n            let resp = format!(\"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {{}}\\r\\n\\r\\n{{body}}\", body.len());\n            let _ = stream.write_all(resp.as_bytes());\n        }}\n    }}\n}}\n"
             );
             write_file_if_allowed(
                 &spec.site_root,
@@ -760,6 +774,27 @@ pub async fn install_app(
                 message: format!("Starter Static HTML/CSS/JS siap untuk {domain}."),
             })
         }
+        "proxy" => {
+            crate::branded_templates::write_brand_logo(&spec.site_root)?;
+            let index_html = crate::branded_templates::render_branded_welcome_html(
+                domain,
+                "Reverse Proxy",
+                "Menunggu Upstream Port",
+            );
+            write_file_if_allowed(
+                &spec.site_root,
+                "index.html",
+                &index_html,
+                spec.overwrite,
+                0o644,
+                &mut created,
+            )?;
+            Ok(AppInstallOutcome {
+                preset: "proxy".into(),
+                files_created: created,
+                message: format!("Halaman Welcome Reverse Proxy siap untuk {domain}."),
+            })
+        }
         other => Err(ProxyError::Validation(format!(
             "preset installer tidak didukung: {other}"
         ))),
@@ -803,6 +838,7 @@ mod tests {
             ("python", "app.py"),
             ("php", "index.php"),
             ("static", "assets/style.css"),
+            ("proxy", "index.html"),
         ] {
             let root = dir.path().join(preset);
             let spec = AppInstallSpec {
@@ -819,6 +855,10 @@ mod tests {
             let res = install_app(&spec, &cfg, true).await.unwrap();
             assert!(!res.files_created.is_empty());
             assert!(root.join(expected_file).exists());
+            assert!(root.join("logo.png").exists());
+            if preset != "php" {
+                assert!(root.join("index.html").exists());
+            }
 
             // Second run with overwrite=false must not overwrite existing custom content
             fs::write(root.join(expected_file), "custom").unwrap();

@@ -114,6 +114,16 @@ server {
         fastcgi_pass unix:{{ php_socket }};
     }
 {% elif (runtime_type == "proxy" or runtime_type == "nodejs" or runtime_type == "rust" or runtime_type == "python") and proxy_port %}
+    location = /logo.png {
+        proxy_pass http://127.0.0.1:{{ proxy_port }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_intercept_errors on;
+        error_page 502 503 504 = @cpanelrust_logo;
+    }
+    location @cpanelrust_logo {
+        try_files /logo.png =404;
+    }
     location / {
         proxy_pass http://127.0.0.1:{{ proxy_port }};
         proxy_http_version 1.1;
@@ -123,6 +133,11 @@ server {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_intercept_errors on;
+        error_page 502 503 504 = @cpanelrust_welcome;
+    }
+    location @cpanelrust_welcome {
+        try_files /index.html =502;
     }
 {% else %}
     location / {
@@ -285,5 +300,34 @@ mod tests {
         })
         .unwrap();
         assert!(node_unit.contains("Environment=PORT=3000"));
+    }
+
+    #[test]
+    fn renders_proxy_and_rust_vhost_with_welcome_fallback_and_no_source_leak() {
+        for rt in ["rust", "proxy"] {
+            let vhost = render_nginx_vhost(&VhostSpec {
+                domain: format!("{rt}.example.com"),
+                doc_root: format!("/var/www/t1/{rt}.example.com/public"),
+                runtime_type: rt.into(),
+                php_socket: None,
+                proxy_port: Some(8081),
+                ssl_enabled: false,
+                ssl_cert_path: None,
+                ssl_key_path: None,
+                access_log_path: None,
+                error_log_path: None,
+            })
+            .unwrap();
+            assert!(vhost.contains("proxy_pass http://127.0.0.1:8081;"));
+            assert!(vhost.contains("proxy_intercept_errors on;"));
+            assert!(vhost.contains("error_page 502 503 504 = @cpanelrust_welcome;"));
+            assert!(vhost.contains("location @cpanelrust_welcome"));
+            assert!(vhost.contains("try_files /index.html =502;"));
+            assert!(vhost.contains("location = /logo.png"));
+            assert!(vhost.contains("location @cpanelrust_logo"));
+            assert!(vhost.contains("try_files /logo.png =404;"));
+            assert!(vhost.contains("location ~ /\\.(?!well-known)"));
+            assert!(!vhost.contains("try_files $uri /index.html"));
+        }
     }
 }

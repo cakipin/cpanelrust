@@ -82,7 +82,14 @@ pub async fn run_install(st: &AppState, p: RunInstallParams<'_>) -> Result<Value
     let preset = p.preset.trim().to_lowercase();
     if !matches!(
         preset.as_str(),
-        "wordpress" | "wordpress_update" | "nodejs" | "rust" | "python" | "php" | "static"
+        "wordpress"
+            | "wordpress_update"
+            | "nodejs"
+            | "rust"
+            | "python"
+            | "php"
+            | "static"
+            | "proxy"
     ) {
         return Err(ApiError::BadRequest("invalid_installer_preset"));
     }
@@ -262,9 +269,6 @@ pub async fn after_create(
         return None;
     }
     let site = db::sites::get_site(&st.pool, site_id, None).await.ok()??;
-    if site.runtime_type == "proxy" {
-        return None;
-    }
     let wp = site.runtime_type == "wordpress";
     match run_install(
         st,

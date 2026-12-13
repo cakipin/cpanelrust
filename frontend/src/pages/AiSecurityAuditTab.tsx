@@ -174,11 +174,52 @@ export function AiSecurityAuditTab({
   const safePage = Math.min(page, totalPages);
   const pagedRuns = runs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  function severityTone(sev: string): "ok" | "warn" | "neutral" {
+  function scoreVisual(score: number) {
+    if (score >= 80) {
+      return {
+        label: "Aman",
+        color: "var(--status-safe)",
+        bg: "var(--status-safe-bg)",
+        border: "var(--status-safe-border)",
+      };
+    }
+    if (score >= 55) {
+      return {
+        label: "Waspada",
+        color: "var(--status-warn)",
+        bg: "var(--status-warn-bg)",
+        border: "var(--status-warn-border)",
+      };
+    }
+    return {
+      label: "Bahaya",
+      color: "var(--status-danger)",
+      bg: "var(--status-danger-bg)",
+      border: "var(--status-danger-border)",
+    };
+  }
+
+  function severityBadgeStyle(sev: string) {
     const s = sev.toLowerCase();
-    if (s === "critical" || s === "high" || s === "medium") return "warn";
-    if (s === "low") return "ok";
-    return "neutral";
+    if (s === "critical" || s === "high") {
+      return {
+        color: "var(--status-danger)",
+        background: "var(--status-danger-bg)",
+        borderColor: "var(--status-danger-border)",
+      };
+    }
+    if (s === "medium") {
+      return {
+        color: "var(--status-warn)",
+        background: "var(--status-warn-bg)",
+        borderColor: "var(--status-warn-border)",
+      };
+    }
+    return {
+      color: "var(--status-safe)",
+      background: "var(--status-safe-bg)",
+      borderColor: "var(--status-safe-border)",
+    };
   }
 
   return (
@@ -360,30 +401,40 @@ export function AiSecurityAuditTab({
             className="rounded-xl border p-5 grid grid-cols-1 md:grid-cols-4 gap-4 items-center"
             style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
           >
-            <div
-              className="rounded-xl border p-4 text-center space-y-1"
-              style={{ background: "var(--bg-canvas)", borderColor: "var(--border-strong)" }}
-            >
-              <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                Security Posture Score
-              </p>
-              <p className="text-3xl font-bold font-mono" style={{ color: "var(--accent-primary)" }}>
-                {activeRun.score}
-                <span className="text-sm font-normal" style={{ color: "var(--text-muted)" }}>
-                  /100
-                </span>
-              </p>
-              <StatusBadge
-                label={
-                  activeRun.score >= 85
-                    ? " Kuat / Aman "
-                    : activeRun.score >= 65
-                      ? " Perlu Perhatian "
-                      : " Risiko Tinggi "
-                }
-                tone={activeRun.score >= 85 ? "ok" : "warn"}
-              />
-            </div>
+            {(() => {
+              const sv = scoreVisual(activeRun.score);
+              return (
+                <div
+                  className="rounded-xl border p-4 text-center space-y-1.5"
+                  style={{ background: sv.bg, borderColor: sv.border }}
+                >
+                  <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                    Security Posture Score
+                  </p>
+                  <p className="text-3xl font-bold font-mono" style={{ color: sv.color }}>
+                    {activeRun.score}
+                    <span className="text-sm font-normal" style={{ color: "var(--text-muted)" }}>
+                      /100
+                    </span>
+                  </p>
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border"
+                    style={{
+                      background: "var(--bg-surface)",
+                      borderColor: sv.border,
+                      color: sv.color,
+                    }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full"
+                      style={{ background: sv.color }}
+                      aria-hidden="true"
+                    />
+                    {sv.label}
+                  </span>
+                </div>
+              );
+            })()}
 
             <div className="md:col-span-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -402,10 +453,24 @@ export function AiSecurityAuditTab({
                   label={`Temuan: ${Array.isArray(activeRun.findings) ? activeRun.findings.length : 0}`}
                   tone="neutral"
                 />
-                <StatusBadge
-                  label={`UFW: ${activeRun.signals_summary?.ufw_active ? "ON" : "OFF"}`}
-                  tone={activeRun.signals_summary?.ufw_active ? "ok" : "warn"}
-                />
+                <span
+                  className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border"
+                  style={
+                    activeRun.signals_summary?.ufw_active
+                      ? {
+                          color: "var(--status-safe)",
+                          background: "var(--status-safe-bg)",
+                          borderColor: "var(--status-safe-border)",
+                        }
+                      : {
+                          color: "var(--status-danger)",
+                          background: "var(--status-danger-bg)",
+                          borderColor: "var(--status-danger-border)",
+                        }
+                  }
+                >
+                  UFW: {activeRun.signals_summary?.ufw_active ? "ON" : "OFF"}
+                </span>
                 <StatusBadge
                   label={`SSH Fail 24h: ${String(activeRun.signals_summary?.ssh_failed_logins_24h ?? 0)}`}
                   tone="neutral"
@@ -429,10 +494,12 @@ export function AiSecurityAuditTab({
                 >
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <StatusBadge
-                        label={f.severity.toUpperCase()}
-                        tone={severityTone(f.severity)}
-                      />
+                      <span
+                        className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border"
+                        style={severityBadgeStyle(f.severity)}
+                      >
+                        {f.severity.toUpperCase()}
+                      </span>
                       <StatusBadge label={f.category} tone="neutral" />
                       <h3 className="text-sm font-semibold">{f.title}</h3>
                     </div>

@@ -2,6 +2,10 @@ import { Cpu, HardDrive, ListChecks, MemoryStick, RefreshCw, Server } from "luci
 import { useCallback, useEffect, useState } from "react";
 import { api, type JobItem, type SystemStats } from "../api";
 import { ResourceChart, type ResourceSample } from "../components/ResourceChart";
+import {
+  SecurityOverviewCard,
+  type SecurityOverviewData,
+} from "../components/SecurityOverviewCard";
 import { EmptyState, ErrorState, SkeletonCard, StatusBadge } from "../components/UiPrimitives";
 
 function formatBytes(bytes: number): string {
@@ -19,7 +23,7 @@ function formatUptime(secs: number): string {
   return `${h}j ${m}m`;
 }
 
-export function DashboardPage() {
+export function DashboardPage({ onOpenSecurity }: { onOpenSecurity?: () => void }) {
   const [stats, setStats] = useState<SystemStats | null>(null);
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [history, setHistory] = useState<ResourceSample[]>([]);
@@ -27,6 +31,38 @@ export function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [bottomTab, setBottomTab] = useState<"storage" | "jobs">("storage");
+  const [secData, setSecData] = useState<SecurityOverviewData | null>(null);
+  const [secLoading, setSecLoading] = useState(true);
+  const [secError, setSecError] = useState("");
+
+  const loadSecurity = useCallback(async () => {
+    setSecLoading(true);
+    setSecError("");
+    const [wafRes, auditRes, cfRes] = await Promise.allSettled([
+      api.securityWafGet(),
+      api.aiAuditRunsList(),
+      api.cloudflareConfigGet(),
+    ]);
+    if (
+      wafRes.status === "rejected" &&
+      auditRes.status === "rejected" &&
+      cfRes.status === "rejected"
+    ) {
+      setSecError("Gagal memuat ringkasan keamanan");
+    } else {
+      setSecData({
+        waf: wafRes.status === "fulfilled" ? wafRes.value.config : null,
+        bannedCount: wafRes.status === "fulfilled" ? wafRes.value.banned_ips.length : 0,
+        latestAudit:
+          auditRes.status === "fulfilled" && auditRes.value.items.length > 0
+            ? auditRes.value.items[0]
+            : null,
+        cloudflareConfigured: cfRes.status === "fulfilled" ? cfRes.value.configured : false,
+        cloudflareZoneName: cfRes.status === "fulfilled" ? cfRes.value.zone_name : "",
+      });
+    }
+    setSecLoading(false);
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,6 +97,10 @@ export function DashboardPage() {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  useEffect(() => {
+    void loadSecurity();
+  }, [loadSecurity]);
+
   if (loading && !stats) {
     return (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -93,7 +133,10 @@ export function DashboardPage() {
         </div>
         <button
           type="button"
-          onClick={load}
+          onClick={() => {
+            void load();
+            void loadSecurity();
+          }}
           disabled={loading}
           className="min-h-12 md:min-h-10 px-4 rounded-lg border inline-flex items-center gap-2 text-sm font-medium active:scale-[0.98] focus-visible:ring-2 cursor-pointer disabled:opacity-60"
           style={{
@@ -165,6 +208,15 @@ export function DashboardPage() {
           </div>
         </div>
       </div>
+
+      <SecurityOverviewCard
+        data={secData}
+        agentConnected={Boolean(stats.agent_connected)}
+        loading={secLoading}
+        error={secError}
+        onRetry={loadSecurity}
+        onOpenSecurity={onOpenSecurity}
+      />
 
       <ResourceChart samples={history} loading={loading} error={historyError} onRetry={load} />
 

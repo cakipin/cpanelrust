@@ -108,7 +108,9 @@ export function App() {
           onToggleTheme={() => setDark((d) => !d)}
           onRequestLogout={() => setLogoutOpen(true)}
         >
-          {activeNav === "dashboard" && session.user.role === "system_admin" && <DashboardPage />}
+          {activeNav === "dashboard" && session.user.role === "system_admin" && (
+            <DashboardPage onOpenSecurity={() => setActiveNav("firewall")} />
+          )}
           {activeNav === "sites" && <SitesPage userRole={session.user.role} onToast={pushToast} />}
           {activeNav === "databases" && <DatabasesPage userRole={session.user.role} onToast={pushToast} />}
           {activeNav === "docker" && <DockerPage onToast={pushToast} />}

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type DbResourceItem, type TenantItem } from "../api";
+import { DatabaseBaasTab } from "../components/DatabaseBaasTab";
 import { DatabaseDumpTab } from "../components/DatabaseDumpTab";
 import { PasswordInput } from "../components/PasswordInput";
 import {
@@ -78,7 +79,7 @@ function getSqlTemplates(engine: string): Array<{ id: string; label: string; sql
   ];
 }
 
-type ManageTab = "tables" | "query" | "optimize" | "sql" | "credentials";
+type ManageTab = "tables" | "query" | "optimize" | "sql" | "baas" | "credentials";
 
 export function DatabasesPage({
   siteId,
@@ -325,6 +326,7 @@ export function DatabasesPage({
       { id: "query", label: "SQL & Data", icon: <Terminal className="w-4 h-4" /> },
       { id: "optimize", label: "Optimasi DB", icon: <Sparkles className="w-4 h-4" /> },
       { id: "sql", label: "Export / Import SQL", icon: <Upload className="w-4 h-4" /> },
+      { id: "baas", label: "Mini-BaaS API", icon: <Database className="w-4 h-4" /> },
       { id: "credentials", label: "Kredensial & Password", icon: <KeyRound className="w-4 h-4" /> },
     ];
 
@@ -698,6 +700,10 @@ export function DatabasesPage({
             onToast={onToast}
             onImported={() => loadInspect(manageTarget)}
           />
+        )}
+
+        {manageTab === "baas" && (
+          <DatabaseBaasTab target={manageTarget} onToast={onToast} />
         )}
 
         {manageTab === "credentials" && (

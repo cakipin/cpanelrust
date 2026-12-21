@@ -1,4 +1,5 @@
 //! Data layer RustPanel (PostgreSQL via SQLx) + envelope encryption.
+pub mod baas;
 pub mod crypto;
 pub mod docker;
 pub mod hosting;

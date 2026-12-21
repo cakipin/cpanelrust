@@ -3,6 +3,7 @@ mod agent_client;
 mod ai_audit;
 mod alerts;
 mod auth;
+mod baas;
 mod backup_sync;
 mod cloudflare;
 mod config;
@@ -202,6 +203,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/databases/{id}/password",
             axum::routing::patch(hosting::change_database_password),
         )
+        .route("/baas/databases/{db_id}", get(baas::get_by_database))
+        .route("/baas/databases/{db_id}/enable", post(baas::enable_baas))
+        .route(
+            "/baas/projects/{project_id}",
+            axum::routing::patch(baas::update_project).delete(baas::delete_project),
+        )
+        .route(
+            "/baas/projects/{project_id}/keys",
+            post(baas::create_api_key),
+        )
+        .route(
+            "/baas/projects/{project_id}/keys/{key_id}",
+            axum::routing::delete(baas::revoke_api_key),
+        )
         .route(
             "/firewall-rules",
             get(hosting::list_firewall).post(hosting::create_firewall),
@@ -379,6 +394,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             db_dump::MAX_DUMP_UPLOAD_BYTES as usize,
         ));
 
+    let baas_rest = Router::new()
+        .route(
+            "/baas/v1/{project_id}/{table}",
+            get(baas::rest_select)
+                .post(baas::rest_insert)
+                .patch(baas::rest_update)
+                .delete(baas::rest_delete)
+                .options(baas::rest_options),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(1024 * 1024));
+
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
@@ -387,6 +414,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.clone(),
             session::origin_guard,
         ))
+        .merge(baas_rest)
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),

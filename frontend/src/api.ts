@@ -57,6 +57,31 @@ export interface DbImportDumpResult {
   message: string;
 }
 
+export interface BaasProject {
+  id: string;
+  tenant_id: string;
+  database_id: string;
+  db_name: string;
+  db_user: string;
+  engine: string;
+  status: "active" | "suspended";
+  allowed_origins: string[];
+  max_rows_per_request: number;
+  rest_base_path: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BaasApiKey {
+  id: string;
+  project_id: string;
+  name: string;
+  role: "anon" | "service_role";
+  key_prefix: string;
+  revoked_at: string | null;
+  created_at: string;
+}
+
 export interface SiteItem {
   id: string;
   tenant_id: string;
@@ -607,6 +632,35 @@ export const api = {
     request<{ ok: boolean; message: string }>(`/api/v1/databases/${id}/password`, {
       method: "PATCH",
       body: JSON.stringify({ password }),
+    }),
+  baasGetByDatabase: (dbId: string) =>
+    request<{ project: BaasProject | null; keys: BaasApiKey[] }>(`/api/v1/baas/databases/${dbId}`),
+  baasEnable: (dbId: string, body?: { allowed_origins?: string[]; max_rows_per_request?: number }) =>
+    request<{
+      project: BaasProject;
+      initial_keys: Array<{ id: string; name: string; role: "anon" | "service_role"; key: string }>;
+    }>(`/api/v1/baas/databases/${dbId}/enable`, {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  baasUpdateProject: (
+    projectId: string,
+    body: { status: "active" | "suspended"; allowed_origins: string[]; max_rows_per_request: number },
+  ) =>
+    request<{ project: BaasProject }>(`/api/v1/baas/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  baasDisableProject: (projectId: string) =>
+    request<{ ok: boolean }>(`/api/v1/baas/projects/${projectId}`, { method: "DELETE" }),
+  baasCreateKey: (projectId: string, body: { name: string; role: "anon" | "service_role" }) =>
+    request<{ key_meta: BaasApiKey; key: string }>(`/api/v1/baas/projects/${projectId}/keys`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  baasRevokeKey: (projectId: string, keyId: string) =>
+    request<{ ok: boolean }>(`/api/v1/baas/projects/${projectId}/keys/${keyId}`, {
+      method: "DELETE",
     }),
   databaseQuery: (id: string, sql: string, max_rows = 100) =>
     request<{

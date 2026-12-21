@@ -524,8 +524,9 @@ pub fn configure_ssh_port(
 
     if socket_active {
         fs::create_dir_all(socket_dir).map_err(|e| format!("gagal membuat ssh.socket.d: {e}"))?;
-        let sock_body =
-            format!("# Managed by CPanelRust\n[Socket]\nListenStream=\nListenStream={port}\n");
+        let sock_body = format!(
+            "# Managed by CPanelRust\n[Socket]\nListenStream=\nListenStream=0.0.0.0:{port}\nListenStream=[::]:{port}\n"
+        );
         fs::write(&socket_conf_path, sock_body)
             .map_err(|e| format!("gagal menulis drop-in ssh.socket: {e}"))?;
         let _ = Command::new("systemctl").arg("daemon-reload").output();

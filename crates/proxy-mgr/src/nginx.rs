@@ -813,6 +813,13 @@ server {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    ser
         proxy_set_header X-Forwarded-Proto https;\n\
         proxy_read_timeout 120s;\n\
     }}\n\
+    location /baas/ {{\n\
+        proxy_pass http://127.0.0.1:8080;\n\
+        proxy_set_header Host $host;\n\
+        proxy_set_header X-Real-IP $remote_addr;\n\
+        proxy_set_header X-Forwarded-Proto https;\n\
+        proxy_read_timeout 60s;\n\
+    }}\n\
     location = /healthz {{ proxy_pass http://127.0.0.1:8080; }}\n\
     location = /readyz  {{ proxy_pass http://127.0.0.1:8080; }}\n\n\
     location / {{ try_files $uri /index.html; }}\n}}\n"

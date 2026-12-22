@@ -131,6 +131,27 @@ pub async fn get_config(
     let cfg = db::security::get_cloudflare_config(&st.pool).await?;
     let has_token = cfg.token_secret_id.is_some();
     let configured = !cfg.zone_id.is_empty() && has_token;
+    let security_level: Option<String> = if configured {
+        if let Ok(Some((creds, token))) = load_decrypted_creds(&st).await {
+            cf_request(
+                "GET",
+                &format!("/zones/{}/settings/security_level", creds.zone_id),
+                &token,
+                None,
+            )
+            .await
+            .ok()
+            .and_then(|v| {
+                v.pointer("/result/value")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     Ok(Json(json!({
         "configured": configured,
         "has_token": has_token,
@@ -139,6 +160,7 @@ pub async fn get_config(
         "account_id_masked": mask_id(&cfg.account_id),
         "sync_ips_to_edge": cfg.sync_ips_to_edge,
         "auto_dns_proxied": cfg.auto_dns_proxied,
+        "security_level": security_level,
         "updated_at": cfg.updated_at,
     })))
 }

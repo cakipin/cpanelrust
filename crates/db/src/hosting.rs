@@ -46,6 +46,7 @@ pub struct SshKeyRow {
     pub label: String,
     pub public_key: String,
     pub fingerprint: String,
+    pub expires_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -363,7 +364,7 @@ pub async fn reset_safe_firewall_rules(pool: &PgPool) -> Result<()> {
 
 pub async fn list_ssh_keys(pool: &PgPool) -> Result<Vec<SshKeyRow>> {
     let rows = sqlx::query(
-        "SELECT id, label, public_key, fingerprint, created_at FROM ssh_keys ORDER BY created_at DESC LIMIT 100",
+        "SELECT id, label, public_key, fingerprint, expires_at, created_at FROM ssh_keys ORDER BY created_at DESC LIMIT 100",
     )
     .fetch_all(pool)
     .await?;
@@ -374,6 +375,7 @@ pub async fn list_ssh_keys(pool: &PgPool) -> Result<Vec<SshKeyRow>> {
             label: r.get("label"),
             public_key: r.get("public_key"),
             fingerprint: r.get("fingerprint"),
+            expires_at: r.get("expires_at"),
             created_at: r.get("created_at"),
         })
         .collect())
@@ -384,16 +386,28 @@ pub async fn create_ssh_key(
     label: &str,
     public_key: &str,
     fingerprint: &str,
+    expires_at: Option<DateTime<Utc>>,
 ) -> Result<Uuid> {
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO ssh_keys (id, label, public_key, fingerprint) VALUES ($1,$2,$3,$4)")
-        .bind(id)
-        .bind(label)
-        .bind(public_key)
-        .bind(fingerprint)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "INSERT INTO ssh_keys (id, label, public_key, fingerprint, expires_at) VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(id)
+    .bind(label)
+    .bind(public_key)
+    .bind(fingerprint)
+    .bind(expires_at)
+    .execute(pool)
+    .await?;
     Ok(id)
+}
+
+pub async fn purge_expired_ssh_keys(pool: &PgPool) -> Result<u64> {
+    let res =
+        sqlx::query("DELETE FROM ssh_keys WHERE expires_at IS NOT NULL AND expires_at <= now()")
+            .execute(pool)
+            .await?;
+    Ok(res.rows_affected())
 }
 
 pub async fn delete_ssh_key(pool: &PgPool, id: Uuid) -> Result<bool> {

@@ -18,6 +18,21 @@ pub fn spawn_recovery_loop(pool: db::PgPool, agent_socket: PathBuf) {
             if tick % 4 == 0 {
                 crate::security_suite::run_autoban_maintenance(&pool, &agent_socket).await;
             }
+            match db::hosting::purge_expired_ssh_keys(&pool).await {
+                Ok(0) => {}
+                Ok(n) => {
+                    tracing::info!(purged = n, "SSH public key kedaluwarsa dicabut otomatis");
+                    if let Ok(rows) = db::hosting::list_ssh_keys(&pool).await {
+                        let keys: Vec<String> = rows.into_iter().map(|k| k.public_key).collect();
+                        if let Err(e) =
+                            agent_client::sync_ssh_keys(agent_socket.clone(), keys).await
+                        {
+                            tracing::warn!(error = %e, "gagal resync authorized_keys pasca purge TTL");
+                        }
+                    }
+                }
+                Err(e) => tracing::error!(error = %e, "purge_expired_ssh_keys gagal"),
+            }
             match db::sites::list_expired_ftp_users(&pool).await {
                 Ok(expired) => {
                     for (id, uname) in expired {

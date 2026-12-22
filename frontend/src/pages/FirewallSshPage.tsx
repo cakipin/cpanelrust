@@ -29,6 +29,7 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
 
   const [sshLabel, setSshLabel] = useState("");
   const [sshKey, setSshKey] = useState("");
+  const [sshTtlHours, setSshTtlHours] = useState<number>(0);
   const [resetOpen, setResetOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -98,9 +99,10 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
     e.preventDefault();
     setBusy(true);
     try {
-      await api.createSshKey(sshLabel.trim(), sshKey.trim());
+      await api.createSshKey(sshLabel.trim(), sshKey.trim(), sshTtlHours > 0 ? sshTtlHours : null);
       setSshLabel("");
       setSshKey("");
+      setSshTtlHours(0);
       onToast("success", "SSH public key ditambahkan (authorized_keys 0600).");
       await load();
     } catch (err) {
@@ -444,7 +446,7 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
 
         <form
           onSubmit={handleAddSshKey}
-          className="rounded-xl border p-4 grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
+          className="rounded-xl border p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
           style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
         >
           <div>
@@ -471,6 +473,22 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
               style={{ background: "var(--bg-canvas)", borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
             />
           </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Masa Aktif</label>
+            <select
+              value={sshTtlHours}
+              onChange={(e) => setSshTtlHours(Number(e.target.value))}
+              className="w-full h-12 px-3 rounded-lg border text-sm"
+              style={{ background: "var(--bg-canvas)", borderColor: "var(--border-strong)", color: "var(--text-primary)" }}
+            >
+              <option value={0}>Permanen</option>
+              <option value={1}>1 Jam</option>
+              <option value={24}>24 Jam (1 Hari)</option>
+              <option value={168}>7 Hari</option>
+              <option value={720}>30 Hari</option>
+              <option value={2160}>90 Hari</option>
+            </select>
+          </div>
           <button
             type="submit"
             disabled={busy}
@@ -492,24 +510,38 @@ export function FirewallSshPage({ onToast }: { onToast: (kind: ToastKind, msg: s
             className="rounded-xl border divide-y"
             style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
           >
-            {keys.map((k) => (
-              <div key={k.id} className="px-4 py-3 flex items-center justify-between gap-3 text-sm">
-                <div>
-                  <p className="font-medium">{k.label}</p>
-                  <p className="font-mono text-xs" style={{ color: "var(--text-muted)" }}>
-                    {k.fingerprint}
-                  </p>
+            {keys.map((k) => {
+              const expDate = k.expires_at ? new Date(k.expires_at) : null;
+              const isExpiringSoon = expDate ? expDate.getTime() - Date.now() < 24 * 3600 * 1000 : false;
+              return (
+                <div key={k.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium">{k.label}</p>
+                      {expDate ? (
+                        <StatusBadge
+                          label={`Kedaluwarsa: ${expDate.toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`}
+                          tone={isExpiringSoon ? "warn" : "ok"}
+                        />
+                      ) : (
+                        <StatusBadge label="Permanen" tone="neutral" />
+                      )}
+                    </div>
+                    <p className="font-mono text-xs truncate" style={{ color: "var(--text-muted)" }}>
+                      {k.fingerprint}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteSshKey(k.id)}
+                    className="p-2 rounded cursor-pointer"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteSshKey(k.id)}
-                  className="p-2 rounded cursor-pointer"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

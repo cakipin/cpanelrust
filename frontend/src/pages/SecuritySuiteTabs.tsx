@@ -562,6 +562,7 @@ export function CloudflareEdgeTab({ onToast }: { onToast: (kind: ToastKind, msg:
   const [apiToken, setApiToken] = useState("");
   const [syncIps, setSyncIps] = useState(true);
   const [autoProxied, setAutoProxied] = useState(true);
+  const [securityLevel, setSecurityLevel] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<string>("");
 
   const load = useCallback(async () => {
@@ -573,6 +574,7 @@ export function CloudflareEdgeTab({ onToast }: { onToast: (kind: ToastKind, msg:
       setZoneName(res.zone_name || "");
       setSyncIps(res.sync_ips_to_edge);
       setAutoProxied(res.auto_dns_proxied);
+      setSecurityLevel(res.security_level ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat konfigurasi Cloudflare");
     } finally {
@@ -627,6 +629,7 @@ export function CloudflareEdgeTab({ onToast }: { onToast: (kind: ToastKind, msg:
     setBusy(true);
     try {
       const res = await api.cloudflareSecurityLevel(level);
+      setSecurityLevel(res.level || level);
       onToast("success", res.message);
     } catch (err) {
       onToast("error", err instanceof Error ? err.message : "Gagal mengubah Security Level");
@@ -664,6 +667,16 @@ export function CloudflareEdgeTab({ onToast }: { onToast: (kind: ToastKind, msg:
               label={cfg?.configured ? "TERHUBUNG" : "BELUM DIKONFIGURASI"}
               tone={cfg?.configured ? "ok" : "warn"}
             />
+            {securityLevel && (
+              <StatusBadge
+                label={
+                  securityLevel === "under_attack"
+                    ? "MODE: UNDER ATTACK"
+                    : `MODE: NORMAL (${securityLevel.toUpperCase()})`
+                }
+                tone={securityLevel === "under_attack" ? "warn" : "ok"}
+              />
+            )}
           </div>
           <p className="text-xs" style={{ color: "var(--text-muted)" }}>
             API Token dienkripsi AES-256-GCM di server (tidak pernah dikembalikan ke browser). Zone ID tersimpan:{" "}
@@ -697,18 +710,44 @@ export function CloudflareEdgeTab({ onToast }: { onToast: (kind: ToastKind, msg:
           <button
             type="button"
             disabled={busy || !cfg?.configured}
+            aria-pressed={securityLevel === "under_attack"}
             onClick={() => void handleSecurityLevel("under_attack")}
-            className="h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-40"
-            style={{ background: "var(--accent-primary)", color: "var(--bg-surface)" }}
+            className="h-9 px-3 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-40 transition"
+            style={
+              securityLevel === "under_attack"
+                ? {
+                    background: "var(--accent-primary)",
+                    borderColor: "var(--accent-primary)",
+                    color: "var(--bg-surface)",
+                  }
+                : {
+                    background: "transparent",
+                    borderColor: "var(--border-strong)",
+                    color: "var(--text-secondary)",
+                  }
+            }
           >
             <Flame className="w-3.5 h-3.5" /> Under Attack Mode
           </button>
           <button
             type="button"
             disabled={busy || !cfg?.configured}
+            aria-pressed={securityLevel !== null && securityLevel !== "under_attack"}
             onClick={() => void handleSecurityLevel("medium")}
-            className="h-9 px-3 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-40"
-            style={{ borderColor: "var(--border-strong)", color: "var(--text-secondary)" }}
+            className="h-9 px-3 rounded-lg border inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer disabled:opacity-40 transition"
+            style={
+              securityLevel !== null && securityLevel !== "under_attack"
+                ? {
+                    background: "var(--status-safe-bg)",
+                    borderColor: "var(--status-safe-border)",
+                    color: "var(--status-safe)",
+                  }
+                : {
+                    background: "transparent",
+                    borderColor: "var(--border-strong)",
+                    color: "var(--text-secondary)",
+                  }
+            }
           >
             Normal (Medium)
           </button>

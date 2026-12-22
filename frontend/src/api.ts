@@ -271,6 +271,7 @@ export interface CloudflareConfigStatus {
   account_id_masked: string;
   sync_ips_to_edge: boolean;
   auto_dns_proxied: boolean;
+  security_level?: string | null;
   updated_at: string;
 }
 
@@ -296,6 +297,7 @@ export interface SshKeyItem {
   id: string;
   label: string;
   fingerprint: string;
+  expires_at?: string | null;
   created_at: string;
 }
 
@@ -756,10 +758,14 @@ export const api = {
   resetSafeFirewall: () =>
     request<{ ok: boolean }>("/api/v1/firewall-rules/reset-safe", { method: "POST" }),
   sshKeysList: () => request<{ items: SshKeyItem[] }>("/api/v1/ssh-keys"),
-  createSshKey: (label: string, public_key: string) =>
-    request<{ id: string; fingerprint: string }>("/api/v1/ssh-keys", {
+  createSshKey: (label: string, public_key: string, ttl_hours?: number | null) =>
+    request<{ id: string; fingerprint: string; expires_at?: string | null }>("/api/v1/ssh-keys", {
       method: "POST",
-      body: JSON.stringify({ label, public_key }),
+      body: JSON.stringify({
+        label,
+        public_key,
+        ...(ttl_hours && ttl_hours > 0 ? { ttl_hours } : {}),
+      }),
     }),
   deleteSshKey: (id: string) =>
     request<{ ok: boolean }>(`/api/v1/ssh-keys/${id}`, { method: "DELETE" }),

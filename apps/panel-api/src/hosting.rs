@@ -14,6 +14,7 @@ use axum::{
     response::IntoResponse,
     Json,
 };
+use chrono::Utc;
 use domain::{
     host_sec::{
         validate_cron_command, validate_cron_schedule, validate_db_name, validate_firewall_rule,
@@ -675,7 +676,15 @@ pub async fn list_ssh_keys(
     let rows = db::hosting::list_ssh_keys(&st.pool).await?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|k| json!({"id": k.id, "label": k.label, "fingerprint": k.fingerprint, "created_at": k.created_at}))
+        .map(|k| {
+            json!({
+                "id": k.id,
+                "label": k.label,
+                "fingerprint": k.fingerprint,
+                "expires_at": k.expires_at,
+                "created_at": k.created_at,
+            })
+        })
         .collect();
     Ok(Json(json!({ "items": items })))
 }
@@ -685,6 +694,8 @@ pub async fn list_ssh_keys(
 pub struct CreateSshKeyReq {
     label: String,
     public_key: String,
+    #[serde(default)]
+    ttl_hours: Option<i64>,
 }
 
 pub async fn create_ssh_key(
@@ -698,10 +709,15 @@ pub async fn create_ssh_key(
     if label.is_empty() || label.len() > 64 {
         return Err(ApiError::BadRequest("invalid_label"));
     }
+    let expires_at = match req.ttl_hours {
+        None | Some(0) => None,
+        Some(h) if (1..=8760).contains(&h) => Some(Utc::now() + chrono::Duration::hours(h)),
+        Some(_) => return Err(ApiError::BadRequest("invalid_ttl_hours")),
+    };
     validate_ssh_pubkey(pubkey).map_err(|_| ApiError::BadRequest("invalid_ssh_pubkey"))?;
     let fp = format!("SHA256:{}", hex::encode(Sha256::digest(pubkey.as_bytes())));
 
-    let id = db::hosting::create_ssh_key(&st.pool, label, pubkey, &fp[..24])
+    let id = db::hosting::create_ssh_key(&st.pool, label, pubkey, &fp[..24], expires_at)
         .await
         .map_err(|_| ApiError::BadRequest("ssh_key_exists"))?;
     let keys = db::hosting::list_ssh_keys(&st.pool)
@@ -719,12 +735,12 @@ pub async fn create_ssh_key(
         "ssh_key.create",
         Some(("ssh", label)),
         "success",
-        json!({}),
+        json!({ "ttl_hours": req.ttl_hours, "expires_at": expires_at }),
     )
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "id": id, "fingerprint": &fp[..24] })),
+        Json(json!({ "id": id, "fingerprint": &fp[..24], "expires_at": expires_at })),
     ))
 }
 

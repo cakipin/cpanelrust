@@ -4,6 +4,7 @@ mod ai_audit;
 mod alerts;
 mod auth;
 mod baas;
+mod backup_cron;
 mod backup_sync;
 mod cloudflare;
 mod config;
@@ -61,7 +62,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db::migrate(&pool).await?;
     }
     let _ = db::jobs::recover_stale_jobs(&pool).await?;
-    worker::spawn_recovery_loop(pool.clone(), cfg.agent_socket_path.clone());
     let bind = cfg.bind.clone();
     let initial_panel_origin = db::repo::get_instance_settings(&pool)
         .await
@@ -80,6 +80,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::collections::VecDeque::with_capacity(state::METRICS_HISTORY_CAPACITY),
         )),
     };
+    worker::spawn_recovery_loop(
+        state.pool.clone(),
+        state.cfg.agent_socket_path.clone(),
+        state.key.clone(),
+    );
 
     {
         let sock = state.cfg.agent_socket_path.clone();

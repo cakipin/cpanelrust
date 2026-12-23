@@ -11,7 +11,10 @@
 
 use std::{
     collections::HashSet,
-    os::unix::process::CommandExt,
+    os::unix::{
+        fs::{chown, PermissionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Mutex, OnceLock},
@@ -206,6 +209,17 @@ fn resolve_www_data_ids() -> Result<(u32, u32), String> {
     Ok((uid, gid))
 }
 
+const NPM_CACHE_DIR: &str = "/var/cache/cpanelrust-npm";
+
+fn ensure_www_data_cache_dir(path: &Path, uid: u32, gid: u32) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("gagal membuat cache dir npm: {e}"))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("gagal set permission cache dir npm: {e}"))?;
+    chown(path, Some(uid), Some(gid))
+        .map_err(|e| format!("gagal set ownership cache dir npm: {e}"))?;
+    Ok(())
+}
+
 fn find_npm_binary() -> Result<PathBuf, String> {
     for cand in ["/usr/bin/npm", "/usr/local/bin/npm"] {
         let p = Path::new(cand);
@@ -321,15 +335,15 @@ pub fn execute_runtime_action(
 
             let npm_bin = find_npm_binary()?;
             let (uid, gid) = resolve_www_data_ids()?;
-            let cache_dir = "/tmp/cpanelrust-npm-cache";
-            let _ = std::fs::create_dir_all(cache_dir);
+            let cache_dir = Path::new(NPM_CACHE_DIR);
+            ensure_www_data_cache_dir(cache_dir, uid, gid)?;
 
             let mut child = Command::new(&npm_bin)
                 .args(NPM_ARGS)
                 .current_dir(&root)
                 .env_clear()
                 .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-                .env("HOME", "/tmp")
+                .env("HOME", cache_dir)
                 .env("npm_config_cache", cache_dir)
                 .env("NODE_ENV", "production")
                 .uid(uid)

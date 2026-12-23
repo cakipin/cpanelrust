@@ -36,7 +36,46 @@ export function BackupsPage({
   const [delRun, setDelRun] = useState<BackupRunItem | null>(null);
   const [restoreRun, setRestoreRun] = useState<BackupRunItem | null>(null);
   const [runPage, setRunPage] = useState(1);
+  const [restoreStats, setRestoreStats] = useState<{
+    ok: number;
+    fail: number;
+    lastStatus: "ok" | "fail" | null;
+    lastMsg: string;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem("cpanelrust_restore_stats");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { ok?: number; fail?: number; lastStatus?: "ok" | "fail" | null; lastMsg?: string };
+        return {
+          ok: Number(parsed.ok || 0),
+          fail: Number(parsed.fail || 0),
+          lastStatus: parsed.lastStatus ?? null,
+          lastMsg: String(parsed.lastMsg || ""),
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { ok: 0, fail: 0, lastStatus: null, lastMsg: "" };
+  });
   const PAGE_SIZE = 10;
+
+  function recordRestoreStat(ok: boolean, msg: string) {
+    setRestoreStats((prev) => {
+      const next = {
+        ok: prev.ok + (ok ? 1 : 0),
+        fail: prev.fail + (ok ? 0 : 1),
+        lastStatus: (ok ? "ok" : "fail") as "ok" | "fail",
+        lastMsg: msg,
+      };
+      try {
+        localStorage.setItem("cpanelrust_restore_stats", JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -148,19 +187,39 @@ export function BackupsPage({
     try {
       const res = await api.backupRunRestore(restoreRun.id);
       if (!res.ok) {
-        onToast("error", res.message || "Restore gagal.");
+        const msg = res.message || "Restore gagal.";
+        recordRestoreStat(false, msg);
+        onToast("error", msg);
         setRestoreRun(null);
         return;
       }
-      onToast("success", res.message || "Backup berhasil di-restore.");
+      const msg = res.message || "Backup berhasil di-restore.";
+      recordRestoreStat(true, msg);
+      onToast("success", msg);
       setRestoreRun(null);
       await load();
     } catch (err) {
-      onToast("error", err instanceof Error ? err.message : "Gagal melakukan restore backup");
+      const msg = err instanceof Error ? err.message : "Gagal melakukan restore backup";
+      recordRestoreStat(false, msg);
+      onToast("error", msg);
     } finally {
       setBusy(false);
     }
   }
+
+  const backupTotal = runs.length;
+  const backupOk = runs.filter((r) => r.status === "succeeded").length;
+  const backupPct = backupTotal > 0 ? Math.round((backupOk / backupTotal) * 100) : null;
+  const restoreTotal = restoreStats.ok + restoreStats.fail;
+  const restorePct = restoreTotal > 0 ? Math.round((restoreStats.ok / restoreTotal) * 100) : null;
+  const pctColor = (pct: number | null) =>
+    pct === null
+      ? "var(--text-muted)"
+      : pct >= 90
+      ? "var(--status-safe)"
+      : pct >= 50
+      ? "var(--status-warn)"
+      : "var(--status-danger)";
 
   const totalRunPages = Math.max(1, Math.ceil(runs.length / PAGE_SIZE));
   const safeRunPage = Math.min(runPage, totalRunPages);
@@ -434,6 +493,76 @@ export function BackupsPage({
           ))}
         </div>
       )}
+
+      {/* Indikator Persentase Sukses Backup & Restore */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div
+          className="rounded-xl border p-4 space-y-2.5"
+          style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Tingkat Sukses Backup
+            </span>
+            <span className="text-lg font-bold tabular-nums" style={{ color: pctColor(backupPct) }}>
+              {backupPct !== null ? `${backupPct}%` : "—"}
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full overflow-hidden" style={{ background: "var(--bg-canvas)" }}>
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${backupPct ?? 0}%`,
+                background: pctColor(backupPct),
+              }}
+            />
+          </div>
+          <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+            {backupTotal > 0
+              ? `${backupOk} sukses dari ${backupTotal} eksekusi (${backupTotal - backupOk} gagal)`
+              : "Belum ada riwayat eksekusi backup."}
+          </p>
+        </div>
+
+        <div
+          className="rounded-xl border p-4 space-y-2.5"
+          style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Tingkat Sukses Restore
+            </span>
+            <span className="text-lg font-bold tabular-nums" style={{ color: pctColor(restorePct) }}>
+              {restorePct !== null ? `${restorePct}%` : "—"}
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full overflow-hidden" style={{ background: "var(--bg-canvas)" }}>
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${restorePct ?? 0}%`,
+                background: pctColor(restorePct),
+              }}
+            />
+          </div>
+          <p className="text-[11px] break-words" style={{ color: "var(--text-muted)" }}>
+            {restoreTotal > 0
+              ? `${restoreStats.ok} sukses dari ${restoreTotal} percobaan (${restoreStats.fail} gagal)`
+              : "Belum ada percobaan restore pada sesi browser ini."}
+          </p>
+          {restoreStats.lastMsg && (
+            <p
+              className="text-[11px] font-mono break-words line-clamp-2"
+              style={{
+                color: restoreStats.lastStatus === "ok" ? "var(--status-safe)" : "var(--status-danger)",
+              }}
+              title={restoreStats.lastMsg}
+            >
+              {restoreStats.lastMsg}
+            </p>
+          )}
+        </div>
+      </div>
 
       <div
         className="rounded-xl border overflow-hidden"

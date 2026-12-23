@@ -36,9 +36,56 @@ pub fn extract_archive_name(notes: &str) -> Option<String> {
     }
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct TenantBackupManifestItem {
+    pub id: Uuid,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SiteBackupManifestItem {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub tenant_name: String,
+    pub domain: String,
+    pub doc_root: String,
+    pub runtime_type: String,
+    pub php_version: Option<String>,
+    pub proxy_port: Option<i32>,
+    pub ssl_mode: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct BackupManifestBundle {
+    #[serde(default)]
+    pub databases: Vec<DbBackupManifestItem>,
+    #[serde(default)]
+    pub tenants: Vec<TenantBackupManifestItem>,
+    #[serde(default)]
+    pub sites: Vec<SiteBackupManifestItem>,
+}
+
+pub fn parse_manifest_bundle(raw: &str) -> BackupManifestBundle {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return BackupManifestBundle::default();
+    }
+    if let Ok(bundle) = serde_json::from_str::<BackupManifestBundle>(trimmed) {
+        return bundle;
+    }
+    if let Ok(databases) = serde_json::from_str::<Vec<DbBackupManifestItem>>(trimmed) {
+        return BackupManifestBundle {
+            databases,
+            tenants: Vec::new(),
+            sites: Vec::new(),
+        };
+    }
+    BackupManifestBundle::default()
+}
+
 pub async fn build_manifest_json(pool: &db::PgPool) -> Result<String, ApiError> {
     let rows = db::hosting::list_database_manifests(pool).await?;
-    let items: Vec<DbBackupManifestItem> = rows
+    let databases: Vec<DbBackupManifestItem> = rows
         .into_iter()
         .map(|r| DbBackupManifestItem {
             tenant_id: r.tenant_id,
@@ -51,7 +98,35 @@ pub async fn build_manifest_json(pool: &db::PgPool) -> Result<String, ApiError> 
             nonce_b64: STANDARD.encode(&r.nonce),
         })
         .collect();
-    serde_json::to_string(&items).map_err(|e| ApiError::Internal(e.to_string()))
+    let tenants: Vec<TenantBackupManifestItem> = db::sites::list_tenants(pool, None)
+        .await?
+        .into_iter()
+        .map(|t| TenantBackupManifestItem {
+            id: t.id,
+            name: t.name,
+        })
+        .collect();
+    let sites: Vec<SiteBackupManifestItem> = db::sites::list_sites(pool, None)
+        .await?
+        .into_iter()
+        .map(|s| SiteBackupManifestItem {
+            id: s.id,
+            tenant_id: s.tenant_id,
+            tenant_name: s.tenant_name,
+            domain: s.domain,
+            doc_root: s.doc_root,
+            runtime_type: s.runtime_type,
+            php_version: s.php_version,
+            proxy_port: s.proxy_port,
+            ssl_mode: s.ssl_mode,
+        })
+        .collect();
+    let bundle = BackupManifestBundle {
+        databases,
+        tenants,
+        sites,
+    };
+    serde_json::to_string(&bundle).map_err(|e| ApiError::Internal(e.to_string()))
 }
 
 fn generate_db_password(len: usize) -> String {
@@ -133,6 +208,101 @@ fn open_db_secret(
     String::from_utf8(pt).ok()
 }
 
+pub async fn reconcile_restored_sites(
+    st: &AppState,
+    resp: &proto::v1::RestoreBackupResponse,
+) -> Result<usize, ApiError> {
+    let bundle = parse_manifest_bundle(&resp.db_manifest_json);
+    if bundle.sites.is_empty() {
+        return Ok(0);
+    }
+
+    let mut tenants = db::sites::list_tenants(&st.pool, None).await?;
+    let mut tenant_by_name: HashMap<String, Uuid> = tenants
+        .iter()
+        .map(|t| (t.name.to_ascii_lowercase(), t.id))
+        .collect();
+    let mut tenant_by_id: HashMap<Uuid, String> =
+        tenants.iter().map(|t| (t.id, t.name.clone())).collect();
+
+    for t in &bundle.tenants {
+        if !tenant_by_id.contains_key(&t.id)
+            && !tenant_by_name.contains_key(&t.name.to_ascii_lowercase())
+        {
+            if let Ok(created) = db::sites::create_tenant(&st.pool, &t.name).await {
+                tenant_by_id.insert(created.id, created.name.clone());
+                tenant_by_name.insert(created.name.to_ascii_lowercase(), created.id);
+                tenants.push(created);
+            }
+        }
+    }
+
+    let existing_sites = db::sites::list_sites(&st.pool, None).await?;
+    let existing_domains: HashSet<String> = existing_sites
+        .into_iter()
+        .map(|s| s.domain.to_ascii_lowercase())
+        .collect();
+
+    let mut restored = 0usize;
+    for s in bundle.sites {
+        let dom_lc = s.domain.to_ascii_lowercase();
+        if existing_domains.contains(&dom_lc) {
+            continue;
+        }
+        let tenant_id = if tenant_by_id.contains_key(&s.tenant_id) {
+            s.tenant_id
+        } else if let Some(id) = tenant_by_name.get(&s.tenant_name.to_ascii_lowercase()) {
+            *id
+        } else if let Ok(created) = db::sites::create_tenant(&st.pool, &s.tenant_name).await {
+            tenant_by_id.insert(created.id, created.name.clone());
+            tenant_by_name.insert(created.name.to_ascii_lowercase(), created.id);
+            created.id
+        } else if let Some(first) = tenants.first() {
+            first.id
+        } else {
+            continue;
+        };
+        let tenant_name = tenant_by_id
+            .get(&tenant_id)
+            .cloned()
+            .unwrap_or_else(|| s.tenant_name.clone());
+
+        if db::sites::create_site(
+            &st.pool,
+            tenant_id,
+            &s.domain,
+            &s.doc_root,
+            &s.runtime_type,
+            s.php_version.as_deref(),
+            s.proxy_port,
+        )
+        .await
+        .is_err()
+        {
+            continue;
+        }
+
+        let _ = agent_client::provision_site(
+            st.cfg.agent_socket_path.clone(),
+            proto::v1::ProvisionSiteRequest {
+                envelope: None,
+                tenant_name,
+                domain: s.domain.clone(),
+                doc_root: s.doc_root.clone(),
+                runtime_type: s.runtime_type.clone(),
+                php_version: s.php_version.unwrap_or_default(),
+                proxy_port: s.proxy_port.unwrap_or(0),
+                ssl_enabled: false,
+                php_ini_values: Default::default(),
+            },
+        )
+        .await;
+        restored += 1;
+    }
+
+    Ok(restored)
+}
+
 pub async fn reconcile_restored_databases(
     st: &AppState,
     resp: &proto::v1::RestoreBackupResponse,
@@ -150,11 +320,7 @@ pub async fn reconcile_restored_databases(
         .map(|d| (d.db_name.clone(), d))
         .collect();
 
-    let manifest_items: Vec<DbBackupManifestItem> = if resp.db_manifest_json.trim().is_empty() {
-        Vec::new()
-    } else {
-        serde_json::from_str(&resp.db_manifest_json).unwrap_or_default()
-    };
+    let manifest_items = parse_manifest_bundle(&resp.db_manifest_json).databases;
     let manifest_map: HashMap<(String, String), DbBackupManifestItem> = manifest_items
         .into_iter()
         .map(|m| ((m.engine.clone(), m.db_name.clone()), m))

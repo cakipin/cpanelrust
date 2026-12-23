@@ -45,6 +45,18 @@ Akun SSH/SFTP per site (`site_*`) di CPanelRust terkunci sebagai `internal-sftp`
   6. Dangerous Sinks: `0` `sh -c`/`bash -c`/`eval()`/`dangerouslySetInnerHTML`, wajib `--ignore-scripts` pada `npm install`.
   7. Verdict: **PASS (0 Critical/High)**.
 
-## 5. Regression Watchlist & Belum Diverifikasi
-- **Belum Diverifikasi Live (WBS-7):** Binary `agentd` & `panel-api` + frontend `dist/` baru **belum di-compile `x86_64` / di-deploy ke VPS** (`139.190.105.108`). Verifikasi runtime live pada `tesnode.webmu.dev` dan neighbor site `wp-cpanelrust.webmu.dev` akan dilakukan saat deploy VPS.
-- **Regression Watchlist:** Pastikan `apps/agentd/src/sftp_mgr.rs` tetap `0% diff`, tab File Manager & SSH/FTP pada `SiteDetailPage.tsx` tetap normal, serta site non-Node.js tidak menampilkan kartu runtime Node.js.
+## 5. Temuan QA Live & Patch P1 (Cache Dir `EACCES`)
+- **Gejala:** Pada VPS, `agentd` berjalan sebagai `root`. Saat `std::fs::create_dir_all("/tmp/cpanelrust-npm-cache")` dijalankan, folder cache dimiliki `root:root` (`0755`) sehingga proses `npm` yang berjalan sebagai `www-data` mendapat `Permission denied` (`EACCES`) saat mengunduh dependensi nyata.
+- **Perbaikan (`apps/agentd/src/runtime_ops.rs`):**
+  - Mengganti `/tmp/cpanelrust-npm-cache` ke **`/var/cache/cpanelrust-npm`** (terisolasi dari `/tmp` publik, mencegah symlink attack).
+  - Menambahkan helper `ensure_www_data_cache_dir(path, uid, gid)` yang membuat folder, menerapkan `chmod 0700`, dan `chown www-data:www-data` secara eksplisit (tanpa menelan error).
+  - Mengarahkan `HOME` ke `/var/cache/cpanelrust-npm`.
+- **Bukti Verifikasi Live (VPS `139.190.105.108`):**
+  - `cargo test -p agentd` → **22 passed, 0 failed**.
+  - `cargo clippy -p agentd --all-targets -- -D warnings` → **0 warning, 0 error**.
+  - `cargo zigbuild --release --target x86_64-unknown-linux-gnu -p agentd` → **PASS**, deployed dengan snapshot `/usr/local/bin/agentd.bak-pre-cachefix`.
+  - `drwx------ 2 www-data www-data /var/cache/cpanelrust-npm`.
+  - Uji nyata `npm install` paket **`ms@2.1.3`** sebagai **`www-data`** (`--omit=dev --ignore-scripts --no-audit --no-fund`) → **`added 1 package in 450ms`**, `node_modules/ms` & `_cacache/{content-v2,index-v5}` tertulis oleh `www-data`.
+  - Semua 7 service VPS `active` (`cpanelrust-agentd`, `cpanelrust-api`, `nginx`, `postgresql`, `mariadb`, `ssh`, `ssh.socket`).
+  - Live HTTPS Neighbor Sweep: `cpanelrust.webmu.dev` (`HTTP 200`), `nodejs.webmu.dev` (`HTTP 200`), `wp-cpanelrust.webmu.dev` (`HTTP 200`).
+- **Belum Diverifikasi:** Klik tombol UI terautentikasi penuh (membutuhkan kredensial/2FA admin di browser).

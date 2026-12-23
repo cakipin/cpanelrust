@@ -133,7 +133,17 @@ pub fn execute_backup(dry_run: bool, spec: &BackupExecSpec) -> Result<BackupExec
             continue;
         }
         let out = Command::new("runuser")
-            .args(["-u", "postgres", "--", "pg_dump", db])
+            .args([
+                "-u",
+                "postgres",
+                "--",
+                "pg_dump",
+                "--clean",
+                "--if-exists",
+                "--no-owner",
+                "--no-acl",
+                db,
+            ])
             .output();
         if let Ok(o) = out {
             if o.status.success() {
@@ -768,6 +778,40 @@ pub fn restore_backup(
                         }
                     }
                 }
+                // Reset schema public jika DB target sudah ada & bukan DB sistem/control-plane,
+                // agar arsip lama (tanpa --clean) tidak gagal `relation already exists`.
+                if present && !matches!(db, "rustpanel" | "postgres" | "template0" | "template1") {
+                    let reset_out = Command::new("runuser")
+                        .args([
+                            "-u",
+                            "postgres",
+                            "--",
+                            "psql",
+                            "-v",
+                            "ON_ERROR_STOP=1",
+                            "-d",
+                            db,
+                            "-c",
+                            "DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;",
+                        ])
+                        .output();
+                    if let Ok(ro) = reset_out {
+                        if !ro.status.success() {
+                            errors.push(format!(
+                                "PostgreSQL {db}: reset schema public gagal: {}",
+                                short(&ro.stderr)
+                            ));
+                            continue;
+                        }
+                    }
+                }
+                let sql_file = match fs::File::open(&path) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        errors.push(format!("PostgreSQL {db}: gagal membuka dump SQL: {e}"));
+                        continue;
+                    }
+                };
                 match Command::new("runuser")
                     .args([
                         "-u",
@@ -778,9 +822,8 @@ pub fn restore_backup(
                         "ON_ERROR_STOP=1",
                         "-d",
                         db,
-                        "-f",
-                        path.to_string_lossy().as_ref(),
                     ])
+                    .stdin(Stdio::from(sql_file))
                     .output()
                 {
                     Ok(o) if o.status.success() => {

@@ -674,10 +674,10 @@ pub async fn list_backup_runs(
 static BACKUP_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Single-flight guard: hanya satu backup/restore boleh berjalan (host RAM kecil).
-struct BackupGuard;
+pub(crate) struct BackupGuard;
 
 impl BackupGuard {
-    fn acquire() -> Result<Self, ApiError> {
+    pub(crate) fn acquire() -> Result<Self, ApiError> {
         use std::sync::atomic::Ordering;
         BACKUP_BUSY
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -698,58 +698,29 @@ pub struct TriggerBackupReq {
     target_id: Uuid,
 }
 
-pub async fn trigger_backup_run(
-    State(st): State<AppState>,
-    s: AuthSession,
-    Json(req): Json<TriggerBackupReq>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    require_host_admin(&s)?;
+pub(crate) async fn execute_target_backup_internal(
+    pool: &db::PgPool,
+    agent_socket: &std::path::Path,
+    key: &db::crypto::MasterKey,
+    target: &db::repo::BackupTargetRow,
+    actor_id: Option<Uuid>,
+) -> Result<Value, ApiError> {
     let _backup_guard = BackupGuard::acquire()?;
-    let targets = db::repo::list_backup_targets(&st.pool).await?;
-    let target = targets
-        .into_iter()
-        .find(|t| t.id == req.target_id)
-        .ok_or(ApiError::BadRequest("target_not_found"))?;
-
-    let dbs = db::hosting::list_databases(&st.pool, None, None).await?;
-    let mut mariadb_dbs = Vec::new();
-    let mut postgres_dbs = Vec::new();
+    let dbs = db::hosting::list_databases(pool, None, None).await?;
+    let (mut mariadb_dbs, mut postgres_dbs) = (Vec::new(), Vec::new());
     for d in dbs {
-        if d.engine == "mariadb" {
-            mariadb_dbs.push(d.db_name);
-        } else if d.engine == "postgresql" {
-            postgres_dbs.push(d.db_name);
-        }
+        if d.engine == "mariadb" { mariadb_dbs.push(d.db_name); }
+        else if d.engine == "postgresql" { postgres_dbs.push(d.db_name); }
     }
-
-    let mut access_key_id = String::new();
-    let mut secret_access_key = String::new();
-    if let Some((ct, nonce)) = db::repo::get_backup_target_secret(&st.pool, target.id).await? {
-        let nonce_arr: [u8; 12] = nonce
-            .try_into()
-            .map_err(|_| ApiError::Internal("backup secret nonce invalid".into()))?;
-        let pt = db::crypto::open(
-            &st.key,
-            &db::crypto::Sealed {
-                ciphertext: ct,
-                nonce: nonce_arr,
-            },
-            "backup_target",
-            None,
-        )
-        .map_err(|_| ApiError::Internal("dekripsi kredensial backup gagal".into()))?;
+    let (mut access_key_id, mut secret_access_key) = (String::new(), String::new());
+    if let Some((ct, nonce)) = db::repo::get_backup_target_secret(pool, target.id).await? {
+        let nonce_arr: [u8; 12] = nonce.try_into().map_err(|_| ApiError::Internal("backup secret nonce invalid".into()))?;
+        let pt = db::crypto::open(key, &db::crypto::Sealed { ciphertext: ct, nonce: nonce_arr }, "backup_target", None)
+            .map_err(|_| ApiError::Internal("dekripsi kredensial backup gagal".into()))?;
         let raw = String::from_utf8(pt).unwrap_or_default();
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            access_key_id = v
-                .get("access_key_id")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            secret_access_key = v
-                .get("secret_access_key")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            access_key_id = v.get("access_key_id").and_then(Value::as_str).unwrap_or("").to_string();
+            secret_access_key = v.get("secret_access_key").and_then(Value::as_str).unwrap_or("").to_string();
         } else if let Some((k, sec)) = raw.split_once(':') {
             access_key_id = k.trim().to_string();
             secret_access_key = sec.trim().to_string();
@@ -757,10 +728,9 @@ pub async fn trigger_backup_run(
             secret_access_key = raw.trim().to_string();
         }
     }
-
-    let db_manifest_json = crate::backup_sync::build_manifest_json(&st.pool).await?;
+    let db_manifest_json = crate::backup_sync::build_manifest_json(pool).await?;
     let exec_res = agent_client::execute_backup(
-        st.cfg.agent_socket_path.clone(),
+        agent_socket.to_path_buf(),
         proto::v1::ExecuteBackupRequest {
             envelope: None,
             target_type: target.target_type.clone(),
@@ -772,63 +742,33 @@ pub async fn trigger_backup_run(
             postgres_dbs,
             db_manifest_json,
         },
-    )
-    .await;
-
+    ).await;
     match exec_res {
         Ok(resp) => {
             let size_bytes = i64::try_from(resp.size_bytes).unwrap_or(0);
-            let run_id = db::repo::create_backup_run(
-                &st.pool,
-                target.id,
-                "succeeded",
-                size_bytes,
-                &resp.sha256,
-                &resp.message,
-            )
-            .await?;
-            db::repo::audit(
-                &st.pool,
-                Some(s.user_id),
-                None,
-                "backup.run",
-                Some(("backup_target", &target.name)),
-                "success",
-                json!({
-                    "run_id": run_id,
-                    "sha256": resp.sha256,
-                    "size_bytes": size_bytes,
-                    "archive": resp.archive_name,
-                }),
-            )
-            .await?;
-            Ok((
-                StatusCode::CREATED,
-                Json(json!({
-                    "id": run_id,
-                    "status": "succeeded",
-                    "size_bytes": size_bytes,
-                    "sha256_manifest": resp.sha256,
-                    "archive_name": resp.archive_name,
-                    "message": resp.message,
-                })),
-            ))
+            let run_id = db::repo::create_backup_run(pool, target.id, "succeeded", size_bytes, &resp.sha256, &resp.message).await?;
+            let action = if actor_id.is_some() { "backup.run" } else { "backup.run.cron" };
+            let _ = db::repo::audit(pool, actor_id, None, action, Some(("backup_target", &target.name)), "success", json!({ "run_id": run_id, "sha256": resp.sha256, "size_bytes": size_bytes, "archive": resp.archive_name })).await;
+            Ok(json!({ "id": run_id, "status": "succeeded", "size_bytes": size_bytes, "sha256_manifest": resp.sha256, "archive_name": resp.archive_name, "message": resp.message }))
         }
         Err(err) => {
-            let _ = db::repo::create_backup_run(&st.pool, target.id, "failed", 0, "", &err).await;
-            let _ = db::repo::audit(
-                &st.pool,
-                Some(s.user_id),
-                None,
-                "backup.run",
-                Some(("backup_target", &target.name)),
-                "failure",
-                json!({ "error": err }),
-            )
-            .await;
+            let _ = db::repo::create_backup_run(pool, target.id, "failed", 0, "", &err).await;
+            let action = if actor_id.is_some() { "backup.run" } else { "backup.run.cron" };
+            let _ = db::repo::audit(pool, actor_id, None, action, Some(("backup_target", &target.name)), "failure", json!({ "error": err })).await;
             Err(ApiError::Internal(err))
         }
     }
+}
+
+pub async fn trigger_backup_run(
+    State(st): State<AppState>,
+    s: AuthSession,
+    Json(req): Json<TriggerBackupReq>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
+    require_host_admin(&s)?;
+    let target = db::repo::list_backup_targets(&st.pool).await?.into_iter().find(|t| t.id == req.target_id).ok_or(ApiError::BadRequest("target_not_found"))?;
+    let val = execute_target_backup_internal(&st.pool, &st.cfg.agent_socket_path, &st.key, &target, Some(s.user_id)).await?;
+    Ok((StatusCode::CREATED, Json(val)))
 }
 
 pub async fn delete_backup_run(
@@ -944,14 +884,19 @@ pub async fn restore_backup_run(
         }
     };
 
+    let restored_sites = crate::backup_sync::reconcile_restored_sites(&st, &resp).await?;
     let relinked = crate::backup_sync::reconcile_restored_databases(&st, &resp).await?;
-    let final_msg = if relinked > 0 {
-        format!(
-            "{} · {} DB ditautkan ke panel & user dipulihkan",
-            resp.message, relinked
-        )
-    } else {
+    let mut extras = Vec::new();
+    if restored_sites > 0 {
+        extras.push(format!("{restored_sites} site dipulihkan"));
+    }
+    if relinked > 0 {
+        extras.push(format!("{relinked} DB ditautkan ke panel & user dipulihkan"));
+    }
+    let final_msg = if extras.is_empty() {
         resp.message.clone()
+    } else {
+        format!("{} · {}", resp.message, extras.join(" · "))
     };
 
     db::repo::audit(
@@ -964,6 +909,7 @@ pub async fn restore_backup_run(
         json!({
             "target": target.name,
             "archive": archive_name,
+            "restored_sites": restored_sites,
             "relinked_dbs": relinked,
             "message": final_msg,
         }),

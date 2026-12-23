@@ -1,9 +1,14 @@
 //! Background crash recovery loop (`REL-03`) & auto-revoke akun SFTP kedaluwarsa (TTL).
 use crate::agent_client;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
-pub fn spawn_recovery_loop(pool: db::PgPool, agent_socket: PathBuf) {
+pub fn spawn_recovery_loop(
+    pool: db::PgPool,
+    agent_socket: PathBuf,
+    key: Arc<db::crypto::MasterKey>,
+) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         let mut tick: u64 = 0;
@@ -14,6 +19,9 @@ pub fn spawn_recovery_loop(pool: db::PgPool, agent_socket: PathBuf) {
                 Ok(0) => {}
                 Ok(n) => tracing::warn!(recovered = n, "crash recovery memindahkan job stale"),
                 Err(e) => tracing::error!(error = %e, "recover_stale_jobs gagal"),
+            }
+            if tick % 2 == 0 {
+                crate::backup_cron::run_scheduled_backups(&pool, &agent_socket, &key).await;
             }
             if tick % 4 == 0 {
                 crate::security_suite::run_autoban_maintenance(&pool, &agent_socket).await;

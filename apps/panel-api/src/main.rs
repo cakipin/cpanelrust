@@ -16,6 +16,7 @@ mod ratelimit;
 mod security_suite;
 mod session;
 mod site_installer;
+mod site_runtime;
 mod site_sec;
 mod sites;
 mod state;
@@ -138,6 +139,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(site_installer::install_site_app),
         )
         .route("/sites/{id}/wp-status", get(site_installer::wp_status))
+        .route(
+            "/sites/{id}/runtime/status",
+            get(site_runtime::get_status),
+        )
+        .route(
+            "/sites/{id}/runtime/action",
+            post(site_runtime::run_action),
+        )
         .route(
             "/sites/{id}/vhost",
             get(site_sec::get_site_vhost).put(site_sec::update_site_vhost),

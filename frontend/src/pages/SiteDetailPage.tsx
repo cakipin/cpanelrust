@@ -1,6 +1,7 @@
 import { ArrowLeft, Download, ExternalLink, Save, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type DnsProviderItem, type PhpSettings, type SiteDetail } from "../api";
+import { SiteRuntimeControlCard } from "../components/SiteRuntimeControlCard";
 import { ErrorState, SkeletonCard, StatusBadge, type ToastKind } from "../components/UiPrimitives";
 import { DatabasesPage } from "./DatabasesPage";
 import { SiteCronTab, SiteFilesTab } from "./SiteFilesCronTab";
@@ -265,6 +266,11 @@ export function SiteDetailPage({
           </div>
         </div>
       </div>
+
+      {/* Kontrol Runtime Node.js Terisolasi */}
+      {site.runtime_type === "nodejs" && (
+        <SiteRuntimeControlCard siteId={site.id} domain={site.domain} onToast={onToast} />
+      )}
 
       {/* Notifikasi Update WordPress Terbaru */}
       {site.runtime_type === "wordpress" && wpStatus?.update_available && (

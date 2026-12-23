@@ -270,7 +270,28 @@ export function AppShell({
                 <ChevronRight className="w-4 h-4" />
               </button>
             )}
-            <h1 className="text-lg font-semibold truncate">{currentLabel}</h1>
+            {activeNav === "dashboard" ? (
+              <button
+                type="button"
+                onClick={() => onSelectNav("dashboard")}
+                title="Dashboard"
+                aria-label="Dashboard CPanelRust"
+                className="w-10 h-10 rounded-lg border inline-flex items-center justify-center p-1 transition active:scale-[0.98] focus-visible:ring-2 cursor-pointer shrink-0"
+                style={{
+                  background: dark ? "rgba(248, 250, 252, 0.94)" : "transparent",
+                  borderColor: dark ? "var(--border-strong)" : "var(--border-subtle)",
+                }}
+              >
+                <img
+                  src="/home-icon.png"
+                  alt="Dashboard"
+                  className="w-full h-full object-contain"
+                />
+                <h1 className="sr-only">Dashboard</h1>
+              </button>
+            ) : (
+              <h1 className="text-lg font-semibold truncate">{currentLabel}</h1>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

@@ -25,7 +25,9 @@ use proto::v1::{
     ProvisionDatabaseRequest, ProvisionDatabaseResponse, ProvisionSftpUserRequest,
     ProvisionSftpUserResponse, ProvisionSiteRequest, ProvisionSiteResponse, QueryDatabaseRequest,
     QueryDatabaseResponse, RestartServiceRequest, RestartServiceResponse, RestoreBackupRequest,
-    RestoreBackupResponse, ServiceStatusMsg, SshAttackerMsg, SuspiciousIpMsg, SyncCronRequest,
+    RestoreBackupResponse, ServiceStatusMsg, SiteRuntimeActionRequest, SiteRuntimeActionResponse,
+    SiteRuntimeStatusRequest, SiteRuntimeStatusResponse, SshAttackerMsg, SuspiciousIpMsg,
+    SyncCronRequest,
     SyncCronResponse, SyncFirewallRulesRequest, SyncFirewallRulesResponse, SyncSiteSecurityRequest,
     SyncSiteSecurityResponse, SyncSshKeysRequest, SyncSshKeysResponse, SyncWafAndIpsRequest,
     SyncWafAndIpsResponse, UpdateSiteVhostRequest, UpdateSiteVhostResponse, ValidateComposeRequest,
@@ -1578,6 +1580,73 @@ impl AgentService for AgentRpcService {
             code: AgentResultCode::Succeeded as i32,
             active_port: u32::from(new_port),
             message,
+        }))
+    }
+
+    async fn site_runtime_status(
+        &self,
+        req: Request<SiteRuntimeStatusRequest>,
+    ) -> Result<Response<SiteRuntimeStatusResponse>, Status> {
+        let uid = Self::peer_uid(&req);
+        let r = req.get_ref();
+        self.gateway
+            .verify(uid, r.envelope.as_ref())
+            .map_err(|e| *e)?;
+        let domain = r.domain.clone();
+        let doc_root = r.doc_root.clone();
+        let runtime_type = r.runtime_type.clone();
+        let proxy_port = r.proxy_port;
+        let dry_run = self.dry_run;
+        let res = tokio::task::spawn_blocking(move || {
+            crate::runtime_ops::get_runtime_status(&domain, &doc_root, &runtime_type, dry_run)
+        })
+        .await
+        .map_err(|e| Status::internal(format!("join error: {e}")))?
+        .map_err(Status::invalid_argument)?;
+        Ok(Response::new(SiteRuntimeStatusResponse {
+            code: AgentResultCode::Succeeded as i32,
+            service_name: res.service_name,
+            active_state: res.active_state,
+            proxy_port,
+            has_package_json: res.has_package_json,
+            message: res.message,
+        }))
+    }
+
+    async fn site_runtime_action(
+        &self,
+        req: Request<SiteRuntimeActionRequest>,
+    ) -> Result<Response<SiteRuntimeActionResponse>, Status> {
+        let uid = Self::peer_uid(&req);
+        let r = req.get_ref();
+        self.gateway
+            .verify(uid, r.envelope.as_ref())
+            .map_err(|e| *e)?;
+        let site_id = r.site_id.clone();
+        let domain = r.domain.clone();
+        let doc_root = r.doc_root.clone();
+        let runtime_type = r.runtime_type.clone();
+        let action = r.action.clone();
+        let dry_run = self.dry_run;
+        let res = tokio::task::spawn_blocking(move || {
+            crate::runtime_ops::execute_runtime_action(
+                &site_id,
+                &domain,
+                &doc_root,
+                &runtime_type,
+                &action,
+                dry_run,
+            )
+        })
+        .await
+        .map_err(|e| Status::internal(format!("join error: {e}")))?
+        .map_err(Status::invalid_argument)?;
+        Ok(Response::new(SiteRuntimeActionResponse {
+            code: AgentResultCode::Succeeded as i32,
+            action: res.action,
+            active_state: res.active_state,
+            output: res.output,
+            message: res.message,
         }))
     }
 }

@@ -1010,7 +1010,33 @@ export const api = {
     request<AiAuditRunItem>("/api/v1/security/ai-audit/runs", { method: "POST" }),
   aiAuditDelete: (id: string) =>
     request<{ ok: boolean }>(`/api/v1/security/ai-audit/runs/${id}`, { method: "DELETE" }),
+  siteRuntimeStatus: (siteId: string) =>
+    request<SiteRuntimeStatus>(`/api/v1/sites/${siteId}/runtime/status`),
+  siteRuntimeAction: (siteId: string, action: "start" | "restart" | "stop" | "install_deps") =>
+    request<SiteRuntimeActionResult>(`/api/v1/sites/${siteId}/runtime/action`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
 };
+
+export interface SiteRuntimeStatus {
+  site_id: string;
+  domain: string;
+  runtime_type: string;
+  service_name: string;
+  active_state: string;
+  proxy_port: number;
+  has_package_json: boolean;
+  message: string;
+}
+
+export interface SiteRuntimeActionResult {
+  ok: boolean;
+  action: string;
+  active_state: string;
+  output: string;
+  message: string;
+}
 
 export interface AiAuditModelOption {
   id: string;

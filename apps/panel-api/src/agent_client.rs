@@ -17,7 +17,8 @@ use proto::v1::{
     ManageVpnResponse, OptimizeDatabaseRequest, PhpVersionStatusMsg, ProvisionDatabaseRequest,
     ProvisionSftpUserRequest, ProvisionSiteRequest, ProvisionSiteResponse, QueryDatabaseRequest,
     QueryDatabaseResponse, RequestEnvelope, RestartServiceRequest, RestoreBackupRequest,
-    RestoreBackupResponse, ServiceStatusMsg, SyncCronRequest, SyncFirewallRulesRequest,
+    RestoreBackupResponse, ServiceStatusMsg, SiteRuntimeActionRequest, SiteRuntimeActionResponse,
+    SiteRuntimeStatusRequest, SiteRuntimeStatusResponse, SyncCronRequest, SyncFirewallRulesRequest,
     SyncSiteSecurityRequest, SyncSshKeysRequest, SyncWafAndIpsRequest, UpdateSiteVhostRequest,
     ValidateComposeRequest, VpnPeerMsg,
 };
@@ -962,4 +963,54 @@ pub async fn configure_ssh_port(
         .map_err(|e| e.message().to_string())?
         .into_inner();
     Ok((resp.active_port, resp.message))
+}
+
+pub async fn site_runtime_status(
+    sock: PathBuf,
+    domain: String,
+    doc_root: String,
+    runtime_type: String,
+    proxy_port: u32,
+) -> Result<SiteRuntimeStatusResponse, String> {
+    let mut client = connect_uds(sock).await?;
+    let mut g = tonic::Request::new(SiteRuntimeStatusRequest {
+        envelope: Some(envelope()),
+        domain,
+        doc_root,
+        runtime_type,
+        proxy_port,
+    });
+    g.set_timeout(std::time::Duration::from_secs(15));
+    let resp = client
+        .site_runtime_status(g)
+        .await
+        .map_err(|e| e.message().to_string())?
+        .into_inner();
+    Ok(resp)
+}
+
+pub async fn site_runtime_action(
+    sock: PathBuf,
+    site_id: String,
+    domain: String,
+    doc_root: String,
+    runtime_type: String,
+    action: String,
+) -> Result<SiteRuntimeActionResponse, String> {
+    let mut client = connect_uds(sock).await?;
+    let mut g = tonic::Request::new(SiteRuntimeActionRequest {
+        envelope: Some(envelope()),
+        site_id,
+        domain,
+        doc_root,
+        runtime_type,
+        action,
+    });
+    g.set_timeout(std::time::Duration::from_secs(110));
+    let resp = client
+        .site_runtime_action(g)
+        .await
+        .map_err(|e| e.message().to_string())?
+        .into_inner();
+    Ok(resp)
 }

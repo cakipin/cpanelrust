@@ -2,6 +2,7 @@ mod backup_mgr;
 mod dbprov;
 mod gateway;
 mod php_mgr;
+mod runtime_ops;
 mod sec_scan;
 mod service;
 mod sftp_mgr;
